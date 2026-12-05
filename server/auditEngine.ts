@@ -235,7 +235,6 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
 
   let isSalarySlip = false;
   let isAttendancePunch = false;
-  let hasPayrollDataIds = false;
 
   const scanTextRows = Math.min(20, grid.length);
   for (let i = 0; i < scanTextRows; i++) {
@@ -254,15 +253,6 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
       (rowLower.includes('in') && rowLower.includes('tue') && rowLower.includes('wed'))
     ) {
       isAttendancePunch = true;
-    }
-    for (const cell of row) {
-      if (typeof cell === 'number' && Number.isFinite(cell)) {
-        const s = Math.trunc(cell).toString();
-        if (/^\d{12}$/.test(s) || /^\d{10}$/.test(s)) hasPayrollDataIds = true;
-      } else if (typeof cell === 'string') {
-        const s = cell.trim();
-        if (/^\d{12}$/.test(s) || /^\d{10}$/.test(s)) hasPayrollDataIds = true;
-      }
     }
   }
 
@@ -285,12 +275,13 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
       } else if (txt.includes('name')) {
         rowScore += 5;
       }
-      if (/\b(pf\s*12%?|epf\s*12%?|epf|ee)\b/.test(txt) && !txt.includes('calculation')) {
-        rowScore += 8;
+      if (/\b(pf\s*12%?|epf\s*12%?|epf|ee|pf|provident\s*fund)\b/.test(txt) && !txt.includes('calculation')) {
+        rowScore += 6;
       }
-      if (/\b(esic\s*0?\.?75%?|esi\s*0?\.?75%?|esic|esi)\b/.test(txt)) {
-        rowScore += 8;
+      if (/\b(esic\s*0?\.?75%?|esi\s*0?\.?75%?|esic|esi|ip\s*contribution)\b/.test(txt)) {
+        rowScore += 6;
       }
+      if (/\b(employee|ee)\b.*\b(pf|epf|esic|esi|ip)\b|\b(pf|epf|esic|esi|ip)\b.*\b(employee|ee)\b/.test(txt)) rowScore += 5;
       if (/\b(uan|esic\s*no|ip\s*no)\b/.test(txt)) {
         rowScore += 6;
       }
@@ -308,11 +299,31 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
 
   let sheetScore = bestHeaderScore;
   if (/salary|payroll|wage|register/i.test(sheetName)) sheetScore += 12;
-  if (hasPayrollDataIds) sheetScore += 10;
   if (isSalarySlip) sheetScore -= 60;
   if (isAttendancePunch) sheetScore -= 50;
 
   return { score: sheetScore, headerIdx: bestHeaderIdx };
+}
+
+function buildPayrollHeaderLabels(sheet: XLSX.WorkSheet, grid: unknown[][], headerIdx: number): string[] {
+  const width = Math.max(grid[headerIdx]?.length ?? 0, ...grid.slice(Math.max(0, headerIdx - 2), headerIdx + 1).map((row) => row?.length ?? 0));
+  const merges = sheet['!merges'] ?? [];
+  const parentHeadingRx = /\b(employee|employer|contribution|contrib|pf|epf|esic|esi|ip|uan|name|deduction|statutory|share|ee|er)\b/i;
+
+  return Array.from({ length: width }, (_, column) => {
+    const parts: string[] = [];
+    for (let rowIndex = Math.max(0, headerIdx - 2); rowIndex <= headerIdx; rowIndex += 1) {
+      let value = cleanText(grid[rowIndex]?.[column]);
+      if (!value) {
+        const merge = merges.find((range) => range.s.r === rowIndex && range.s.c <= column && range.e.c >= column);
+        if (merge) value = cleanText(grid[rowIndex]?.[merge.s.c]);
+      }
+      if (!value || /^\d+$/.test(value)) continue;
+      if (rowIndex !== headerIdx && !parentHeadingRx.test(value)) continue;
+      if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) parts.push(value);
+    }
+    return parts.join(' ').replace(/[_]+/g, ' ').toLowerCase().trim();
+  });
 }
 
 function detectCsvDelimiter(csvText: string): string {
@@ -517,13 +528,12 @@ export function parseAttendanceExcel(
       if (!grid.length) continue;
 
       const evaluated = scorePayrollSheet(sheetName, grid);
-      const header = grid[evaluated.headerIdx] ?? [];
-      const nameColumn = header.findIndex((cell) => {
-        const value = cleanText(cell).toLowerCase();
+      const header = buildPayrollHeaderLabels(sheet, grid, evaluated.headerIdx);
+      const nameColumn = header.findIndex((value) => {
         return /\bname\b/.test(value) && !/father|husband|company|branch|bank|department|dept/.test(value);
       });
-      const hasContributionOrMemberIdHeader = header.some((cell) =>
-        /\b(pf|epf|esic|esi|uan|ip\s*(?:no|number|id)?)\b/i.test(cleanText(cell))
+      const hasContributionOrMemberIdHeader = header.some((value) =>
+        /\b(pf|epf|esic|esi|uan|ip\s*(?:no|number|id)?)\b/i.test(value)
       );
       if (nameColumn === -1 || !hasContributionOrMemberIdHeader || evaluated.score < 10) {
         continue;
@@ -591,6 +601,7 @@ export function parseAttendanceExcel(
   }
 
   let bestRows: unknown[][] = [];
+  let bestSheet: XLSX.WorkSheet | undefined;
   let headerIdx = 0;
   let bestSheetScore = -Infinity;
 
@@ -608,6 +619,7 @@ export function parseAttendanceExcel(
     if (evaluated.score > bestSheetScore) {
       bestSheetScore = evaluated.score;
       bestRows = grid;
+      bestSheet = sheet;
       headerIdx = evaluated.headerIdx;
     }
   }
@@ -616,22 +628,9 @@ export function parseAttendanceExcel(
     return { rows: [], warnings: ['Uploaded spreadsheet is empty.'] };
   }
 
-  const rawHeaders = (bestRows[headerIdx] ?? []).map((c) => cleanText(c));
-  const parentHeaders =
-    headerIdx > 0 ? (bestRows[headerIdx - 1] ?? []).map((c) => cleanText(c)) : [];
-
-  const combinedHeaders = rawHeaders.map((h, idx) => {
-    const pRaw = (parentHeaders[idx] ?? '').replace(/[_]+/g, ' ').trim();
-    const p = /^\d+$/.test(pRaw) ? '' : pRaw; // Ignore column numbering rows (1, 2, 3...)
-    const hClean = h.replace(/[_]+/g, ' ').trim();
-    const hl = hClean.toLowerCase();
-    const pl = p.toLowerCase();
-    if (!hClean && p) return pl;
-    if (p && !hl.includes(pl) && /^(epf|pf|esic|esi|excel|attendance)/i.test(pl)) {
-      return `${pl} ${hl}`.trim();
-    }
-    return hl;
-  });
+  const combinedHeaders = bestSheet
+    ? buildPayrollHeaderLabels(bestSheet, bestRows, headerIdx)
+    : (bestRows[headerIdx] ?? []).map((cell) => cleanText(cell).toLowerCase());
 
   const findCol = (matchers: RegExp[], exclude?: RegExp[]): number => {
     for (const rx of matchers) {
@@ -679,123 +678,88 @@ export function parseAttendanceExcel(
     /\b(working\s*days|total\s*days|month\s*days|std\.?\s*days|calendar\s*days)\b/,
   ]);
 
-  const excelEECol = findCol(
-    [
-      /\b(pf\s*12\s*%?|epf\s*12\s*%?|excel\s*ee|epf\s*ee|pf\s*ee|ee\s*share|ee\s*contrib\w*)\b/,
-      /\b(epf\s*contrib\w*|pf\s*contrib\w*|epf\s*amt|pf\s*amt|epf\s*amount|pf\s*amount|epf\s*employee|pf\s*employee|employee\s*pf|employee\s*epf|pf\s*ded\w*|epf\s*ded\w*|emp\.?\s*pf)\b/,
-      /^(ee|epf|pf|p\.?f\.?)$/,
-      /\b(epf|pf|ee)\b/,
-    ],
-    [/13\s*%|er\b|employer|eps|edli|wages|uan|number|no\b|calc|calculation|for pf/]
-  );
+  const chooseHeadingColumn = (label: string, indices: number[]): number => {
+    const unique = [...new Set(indices)];
+    if (unique.length === 1) return unique[0];
+    if (unique.length > 1) {
+      warnings.push(`Multiple ${label} contribution headings were found (${unique.map((index) => combinedHeaders[index]).join(', ')}). The amount was left blank; keep one clearly labelled employee contribution column.`);
+    }
+    return -1;
+  };
+  const findHeadingColumns = (patterns: RegExp[], exclude: RegExp[]): number[] =>
+    combinedHeaders.flatMap((heading, index) =>
+      heading && patterns.some((pattern) => pattern.test(heading)) && !exclude.some((pattern) => pattern.test(heading))
+        ? [index]
+        : []
+    );
 
-  let excelIPCol = findCol(
-    [
-      /\b(esic\s*0?\.?75\s*%?|esi\s*0?\.?75\s*%?|excel\s*ip|esic\s*ip|esi\s*ip|ip\s*share|ip\s*contrib\w*)\b/,
-      /\b(esic\s*share|esi\s*share|esic\s*contrib\w*|esi\s*contrib\w*|esic\s*employee|esi\s*employee|employee\s*esic|esic\s*ded\w*|esi\s*ded\w*|emp\.?\s*esi|ip\s*amt|ip\s*amount|esic\s*amt|esic\s*amount|esi\s*amt|esi\s*amount)\b/,
-      /^(esic|esi|e\.?s\.?i\.?c\.?|ip\s*cont)$/,
-      /\b(esic|esi)\b/,
-    ],
-    [/3\.25\s*%|no\b|number|code|id\b|employer|er\b|wages/]
+  const pfEmployerHeading = /\b(employer|er)\b|13\s*%/;
+  const pfIdentityOrWageHeading = /\b(uan|number|no\b|account|member\s*id|eps|edli|wages|salary|rate|calculation|calc)\b/;
+  const hasPfEmployerColumn = combinedHeaders.some((heading) =>
+    heading && /\b(pf|epf)\b/.test(heading) && pfEmployerHeading.test(heading)
   );
+  const pfEmployeeHeadings = findHeadingColumns(
+    [
+      /\b(?:pf|epf)\b.*\b12\s*%/,
+      /\b(?:pf|epf)\b.*\b(?:ee|employee)\b/,
+      /\b(?:employee|ee)\b.*\b(?:pf|epf)\b/,
+      /\b(?:ee|employee)\s*(?:share|contribution)\b/,
+      /\b(?:excel\s*)?ee\b/,
+    ],
+    [pfEmployerHeading, pfIdentityOrWageHeading, /\b(?:total|combined)\b/]
+  );
+  const pfGenericHeadings = findHeadingColumns(
+    [
+      /\b(?:pf|epf)\b.*\b(?:contribution|amount|deduction)\b/,
+      /\b(?:contribution|amount|deduction)\b.*\b(?:pf|epf)\b/,
+      /^(?:pf|epf)(?:\s+amount)?$/,
+    ],
+    [pfEmployerHeading, pfIdentityOrWageHeading, /\b(?:employee|ee|total|combined)\b/]
+  );
+  let excelEECol = chooseHeadingColumn('PF employee', pfEmployeeHeadings);
+  if (excelEECol === -1 && !hasPfEmployerColumn) {
+    excelEECol = chooseHeadingColumn('PF', pfGenericHeadings);
+  }
+  if (excelEECol === -1 && hasPfEmployerColumn && pfEmployeeHeadings.length === 0) {
+    warnings.push('An employer PF column is present, but no employee PF contribution heading was found. Employer PF was not used as the employee amount.');
+  }
+
+  const esicEmployerHeading = /\b(employer|er)\b|3\s*\.\s*25\s*%/;
+  const esicIdentityOrWageHeading = /\b(number|no\b|code|id\b|wages|salary|reason|days|rate|calculation|calc)\b/;
+  const hasEsicEmployerColumn = combinedHeaders.some((heading) =>
+    heading && /\b(esic|esi|ip)\b/.test(heading) && esicEmployerHeading.test(heading)
+  );
+  const esicEmployeeHeadings = findHeadingColumns(
+    [
+      /\b(?:esic|esi)\b.*\b0?\s*\.\s*75\s*%/,
+      /\b(?:employee|ee)\b.*\b(?:esic|esi|ip)\b/,
+      /\b(?:esic|esi|ip)\b.*\b(?:employee|ee)\b/,
+    ],
+    [esicEmployerHeading, esicIdentityOrWageHeading, /\b(?:total|combined)\b/]
+  );
+  const esicGenericHeadings = findHeadingColumns(
+    [
+      /\b(?:esic|esi|ip)\b.*\b(?:contribution|contrib|amount|deduction)\b/,
+      /\b(?:contribution|contrib|amount|deduction)\b.*\b(?:esic|esi|ip)\b/,
+      /^(?:esic|esi|ip)(?:\s+amount)?$/,
+    ],
+    [esicEmployerHeading, esicIdentityOrWageHeading, /\b(?:employee|ee|total|combined)\b/]
+  );
+  let excelIPCol = chooseHeadingColumn('ESIC/IP employee', esicEmployeeHeadings);
+  if (excelIPCol === -1 && !hasEsicEmployerColumn) {
+    excelIPCol = chooseHeadingColumn('ESIC/IP', esicGenericHeadings);
+  }
+  if (excelIPCol === -1 && hasEsicEmployerColumn && esicEmployeeHeadings.length === 0) {
+    warnings.push('An employer ESIC column is present, but no employee ESIC/IP contribution heading was found. Employer ESIC was not used as the employee amount.');
+  }
 
   let grossCol = findCol(
     [/\b(total\s*gross|gross\s*wages|gross\s*salary|gross\s*pay|total\s*wages|earned\s*wages|epf\s*wages|gross)\b/],
     [/deduction|contrib|share|ee|er|ip/]
   );
 
-  // Fallback for sheets like Salarysheet 2 where earned gross column is simply "Total" right before Bonus / PF 12%
-  if (grossCol === -1) {
-    const searchEnd = excelEECol !== -1 ? excelEECol : combinedHeaders.length;
-    for (let c = searchEnd - 1; c >= 0; c--) {
-      if (/^(total|total\s*amt|salary|wages)$/.test(combinedHeaders[c])) {
-        grossCol = c;
-        break;
-      }
-    }
-  }
-
-  // Disambiguate generic "ip" column
-  if (excelIPCol === -1 || ipNumberCol === -1) {
-    for (let c = 0; c < combinedHeaders.length; c++) {
-      if (c === excelIPCol || c === ipNumberCol) continue;
-      if (/^ip(\s*\(.*\))?$/.test(combinedHeaders[c])) {
-        let largeDigits = 0;
-        let smallAmounts = 0;
-        for (let r = headerIdx + 1; r < Math.min(bestRows.length, headerIdx + 20); r++) {
-          const val = bestRows[r]?.[c];
-          const num = parseNullableNumber(val);
-          if (num !== null) {
-            if (num >= 10000000) largeDigits++;
-            else smallAmounts++;
-          }
-        }
-        if (largeDigits > smallAmounts && ipNumberCol === -1) {
-          ipNumberCol = c;
-        } else if (excelIPCol === -1) {
-          excelIPCol = c;
-        }
-      }
-    }
-  }
-
-  // Data-driven inference for unlabeled UAN, ESIC IP, or Department columns
-  const maxCols = Math.max(
-    combinedHeaders.length,
-    ...bestRows.slice(headerIdx + 1, headerIdx + 15).map((r) => (r ? r.length : 0))
-  );
-  const usedCols = new Set(
-    [nameCol, empCodeCol, deptCol, uanCol, ipNumberCol, attCol, workingDaysCol, grossCol, excelEECol, excelIPCol].filter(
-      (c) => c !== -1
-    )
-  );
-
-  for (let c = 0; c < maxCols; c++) {
-    if (usedCols.has(c)) continue;
-    let uanHits = 0;
-    let ipHits = 0;
-    let textHits = 0;
-    let numericHits = 0;
-
-    for (let r = headerIdx + 1; r < Math.min(bestRows.length, headerIdx + 25); r++) {
-      const row = bestRows[r];
-      if (!row || (nameCol !== -1 && isSummaryOrBlankName(cleanText(row[nameCol])))) continue;
-      const cell = row[c];
-      const txt = cleanText(cell);
-      if (!txt) continue;
-
-      const uanCandidate = normalizeIdDigits(cell, 12);
-      if (uanCandidate && uanCandidate.length === 12) {
-        uanHits++;
-      } else {
-        const ipCandidate = normalizeIdDigits(cell, 10);
-        if (ipCandidate && ipCandidate.length === 10) {
-          ipHits++;
-        } else if (/^-?\d+(\.\d+)?$/.test(txt)) {
-          numericHits++;
-        } else if (/^[a-zA-Z][a-zA-Z\s.&/-]{1,30}$/.test(txt)) {
-          textHits++;
-        }
-      }
-    }
-
-    if (uanCol === -1 && uanHits >= 1 && ipHits === 0) {
-      uanCol = c;
-      usedCols.add(c);
-    } else if (ipNumberCol === -1 && ipHits >= 1 && uanHits === 0) {
-      ipNumberCol = c;
-      usedCols.add(c);
-    } else if (
-      deptCol === -1 &&
-      c <= 6 &&
-      !combinedHeaders[c] &&
-      textHits >= 2 &&
-      numericHits === 0
-    ) {
-      deptCol = c;
-      usedCols.add(c);
-    }
-  }
+  // Contribution amounts and identifiers are selected only from semantic header text.
+  // No values, fixed positions, or surrounding numeric cells are used to guess a column.
 
   if (nameCol === -1) {
     warnings.push(
@@ -951,6 +915,30 @@ function stripSalutation(name: string): string {
     .trim();
 }
 
+function findPdfColumnBounds(
+  tokens: PdfTextToken[],
+  targetX: number,
+  targetY: number,
+  pageWidth: number,
+  siblingHeaderRx: RegExp
+): [number, number] | null {
+  const yTolerance = 24;
+  const siblingXs = [...new Set(tokens
+    .filter((token) =>
+      Math.abs(token.y - targetY) <= yTolerance &&
+      Math.abs(token.x - targetX) > 4 &&
+      siblingHeaderRx.test(token.str.trim())
+    )
+    .map((token) => token.x))].sort((a, b) => a - b);
+  const leftHeader = siblingXs.filter((x) => x < targetX).at(-1);
+  const rightHeader = siblingXs.find((x) => x > targetX);
+  if (leftHeader === undefined && rightHeader === undefined) return null;
+  return [
+    leftHeader === undefined ? 0 : (leftHeader + targetX) / 2,
+    rightHeader === undefined ? pageWidth : (rightHeader + targetX) / 2,
+  ];
+}
+
 /**
  * Parses an EPF ECR Challan PDF into member rows (UAN, Name, EPF Wages, EE Contribution).
  * Handles rotated landscape EPFO ECR layouts, dual ECR/UAN Repository name columns,
@@ -976,6 +964,12 @@ export async function parseEpfEcrPdf(
   let grossColX: number | null = null;
   let epfWagesColX: number | null = null;
   let eeColX: number | null = null;
+  let eeColumnBounds: [number, number] | null = null;
+  let eeHeadingAmbiguous = false;
+  const eeColumnByPage = new Map<number, { x: number; bounds: [number, number] | null }>();
+  const standardPfSiblingHeaderRx = /^(uan|ecr|repository|gross|epf|eps|edli|ee|er|refunds?|ncp|days|share|employee|employer|contribution|wages|total)$/i;
+  const customPfSiblingHeaderRx = /^(uan|member|name|employee|employer|ee|er|eps|edli|epf|pf|wages|gross|refunds?|total|contribution|share)$/i;
+  const explicitEeHeaderRx = /^(ee|ee\s*share|epf\s*ee|ee\s*cont(?:ribution)?|ee\s*contribution|employee(?:'s)?\s*(?:pf\s*)?(?:share|cont(?:ribution)?)|employee\s*share)$/i;
 
   for (const pg of pages) {
     const hasMemberHeader = pg.tokens.some((t) => /member\s*details/i.test(t.str)) ||
@@ -984,28 +978,44 @@ export async function parseEpfEcrPdf(
 
     if (hasMemberHeader) {
       isStandardEpfoEcr = true;
+      const eeHeaders = pg.tokens.filter((t) => t.y < 140 && /^ee$/i.test(t.str.trim()));
+      const eeHeaderXs = [...new Set(eeHeaders.map((t) => t.x))];
+      if (eeHeaderXs.length > 1) {
+        eeHeadingAmbiguous = true;
+        warnings.push('Multiple EE contribution headings were found in the PF ECR PDF. PF amounts were left blank for manual review.');
+      } else if (eeHeaders.length > 0) {
+        const eeHeader = eeHeaders[0];
+        eeColX = eeHeader.x;
+        eeColumnBounds = findPdfColumnBounds(pg.tokens, eeHeader.x, eeHeader.y, pg.width, standardPfSiblingHeaderRx);
+        eeColumnByPage.set(pages.indexOf(pg), { x: eeHeader.x, bounds: eeColumnBounds });
+      }
       for (const t of pg.tokens) {
         if (t.y > 140) continue;
         const tl = t.str.toLowerCase();
         if (tl === 'uan' && t.x < 120 && uanColX === null) uanColX = t.x;
-        else if (tl === 'ecr' && t.x > 100 && t.x < 200 && ecrColX === null) ecrColX = t.x;
-        else if (tl === 'repository' && t.x > 140 && t.x < 230 && repoColX === null) repoColX = t.x;
-        else if (tl === 'gross' && t.x > 200 && t.x < 280 && grossColX === null) grossColX = t.x;
+        else if (tl === 'ecr' && ecrColX === null) ecrColX = t.x;
+        else if (tl === 'repository' && repoColX === null) repoColX = t.x;
+        else if (tl === 'gross' && grossColX === null) grossColX = t.x;
         else if (tl === 'epf' && epfWagesColX === null) epfWagesColX = t.x;
-        else if (tl === 'ee' && eeColX === null) eeColX = t.x;
       }
-      if (eeColX !== null) break;
     }
 
     // Also support custom/simple single-row EPF PDFs
     if (!isStandardEpfoEcr) {
+      const eeHeaders = pg.tokens.filter((t) => t.y < pg.height * 0.45 && explicitEeHeaderRx.test(t.str.trim()));
+      const eeHeaderXs = [...new Set(eeHeaders.map((t) => t.x))];
+      if (eeHeaderXs.length > 1) {
+        eeHeadingAmbiguous = true;
+        warnings.push('Multiple employee contribution headings were found in the PF PDF. PF amounts were left blank for manual review.');
+      } else if (eeHeaders.length > 0) {
+        const eeHeader = eeHeaders[0];
+        eeColX = eeHeader.x;
+        eeColumnBounds = findPdfColumnBounds(pg.tokens, eeHeader.x, eeHeader.y, pg.width, customPfSiblingHeaderRx);
+        eeColumnByPage.set(pages.indexOf(pg), { x: eeHeader.x, bounds: eeColumnBounds });
+      }
       for (const t of pg.tokens) {
-        const tl = t.str.toLowerCase();
-        if (/^(ee|ee\s*share|epf\s*ee|ee\s*cont|employee\s*share|ee\s*contribution)$/.test(tl)) {
-          eeColX = t.x;
-        } else if (/^(epf\s*wages|epf|wages)$/.test(tl) && epfWagesColX === null) {
-          epfWagesColX = t.x;
-        }
+        const tl = t.str.trim().toLowerCase();
+        if (/^(epf\s*wages|wages|gross\s*wages)$/.test(tl) && epfWagesColX === null) epfWagesColX = t.x;
       }
     }
   }
@@ -1019,10 +1029,12 @@ export async function parseEpfEcrPdf(
     const ecrNameMaxX = repoColX !== null ? repoColX - 8 : 168;
     const repoNameMinX = ecrNameMaxX;
     const repoNameMaxX = grossColX !== null ? grossColX - 10 : 225;
-    const eeTargetX = eeColX ?? 408;
-    const epfWagesTargetX = epfWagesColX ?? 276;
+    const epfWagesTargetX = epfWagesColX;
     
-    for (const pg of pages) {
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+      const pg = pages[pageIndex];
+      const eeColumn = eeColumnByPage.get(pageIndex) ??
+        (eeColX !== null ? { x: eeColX, bounds: eeColumnBounds } : null);
       // Determine vertical bounds of the table on this page
       let headerBottomY = 45;
       for (const t of pg.tokens) {
@@ -1118,19 +1130,13 @@ export async function parseEpfEcrPdf(
           .map((t) => ({ x: t.x, y: t.y, val: parseNumericToken(t.str) }))
           .filter((t): t is { x: number; y: number; val: number } => t.val !== null);
 
-        const eeTok = numericNearRow
-          .filter((t) => Math.abs(t.x - eeTargetX) <= 35)
-          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y) || Math.abs(a.x - eeTargetX) - Math.abs(b.x - eeTargetX))[0];
+        const eeTok = eeHeadingAmbiguous || !eeColumn?.bounds ? undefined : numericNearRow
+          .filter((t) => t.x >= eeColumn.bounds![0] && t.x < eeColumn.bounds![1])
+          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y) || Math.abs(a.x - eeColumn.x) - Math.abs(b.x - eeColumn.x))[0];
 
-        const wagesTok = numericNearRow
+        const wagesTok = epfWagesTargetX === null ? undefined : numericNearRow
           .filter((t) => Math.abs(t.x - epfWagesTargetX) <= 35)
           .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y) || Math.abs(a.x - epfWagesTargetX) - Math.abs(b.x - epfWagesTargetX))[0];
-
-        console.log('EPF PARSE', {
-        name: memberName,
-        wage: wagesTok ? wagesTok.val : null,
-        ee: eeTok ? eeTok.val : null,
-        });
 
         parsed.push({
           lineNumber: parsed.length + 1,
@@ -1146,7 +1152,10 @@ export async function parseEpfEcrPdf(
     const skipLineRx =
       /\b(grand\s*total|establishment|trrn|challan|wage\s*month|total\s*members|total\s*epf|summary|page\s*\d+|generated\s*on)\b/i;
 
-    for (const pg of pages) {
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+      const pg = pages[pageIndex];
+      const eeColumn = eeColumnByPage.get(pageIndex) ??
+        (eeColX !== null ? { x: eeColX, bounds: eeColumnBounds } : null);
       const yRows: Array<{ y: number; tokens: PdfTextToken[] }> = [];
       for (const tok of pg.tokens) {
         const last = yRows[yRows.length - 1];
@@ -1195,17 +1204,16 @@ export async function parseEpfEcrPdf(
         }
 
         const memberName = stripSalutation(nameTokens.join(' '));
-        if (!memberName || isSummaryOrBlankName(memberName) || numericTokens.length === 0) continue;
-        if (!uan && eeColX === null) continue;
+        if (!memberName || isSummaryOrBlankName(memberName)) continue;
 
         let epfEE: number | null = null;
         let epfWages: number | null = null;
 
-        if (eeColX !== null) {
+        if (!eeHeadingAmbiguous && eeColumn?.bounds) {
           const closest = [...numericTokens].sort(
-            (a, b) => Math.abs(a.x - eeColX!) - Math.abs(b.x - eeColX!)
-          )[0];
-          if (closest && Math.abs(closest.x - eeColX) <= 65) epfEE = closest.val;
+            (a, b) => Math.abs(a.x - eeColumn.x) - Math.abs(b.x - eeColumn.x)
+          ).find((item) => item.x >= eeColumn.bounds![0] && item.x < eeColumn.bounds![1]);
+          if (closest) epfEE = closest.val;
         }
         if (epfWagesColX !== null) {
           const closestWage = [...numericTokens].sort(
@@ -1213,11 +1221,6 @@ export async function parseEpfEcrPdf(
           )[0];
           if (closestWage && Math.abs(closestWage.x - epfWagesColX) <= 65) epfWages = closestWage.val;
         }
-        if (epfEE === null) {
-          const vals = numericTokens.map((n) => n.val);
-          epfEE = vals.length >= 7 ? vals[4] : vals[vals.length - 1];
-        }
-
         parsed.push({
           lineNumber: parsed.length + 1,
           uan,
@@ -1240,6 +1243,11 @@ export async function parseEpfEcrPdf(
         'No EPF ECR member rows (12-digit UAN + EE contribution) could be extracted from the PDF.'
       );
     }
+  }
+  if (eeColX === null) {
+    warnings.push('Could not identify an EE employee contribution heading in the PF ECR PDF. PF amounts were left blank for manual review.');
+  } else if (!eeHeadingAmbiguous && !eeColumnBounds) {
+    warnings.push('The EE heading was found, but its numeric column could not be isolated from neighboring headings. PF amounts were left blank for manual review.');
   }
 
   return { rows: parsed, warnings };
@@ -1268,53 +1276,97 @@ export async function parseEsicIpPdf(
   let wagesHeaderX: number | null = null;
   let ipContribHeaderX: number | null = null;
   let reasonHeaderX: number | null = null;
+  let ipContribHeadingAmbiguous = false;
 
   for (const pg of pages) {
-    const hasTableHeader = pg.tokens.some((t) => /ip\s*number/i.test(t.str)) &&
-      pg.tokens.some((t) => /ip\s*name|contribution/i.test(t.str));
-    if (hasTableHeader) {
-      for (const t of pg.tokens) {
-        const tl = t.str.toLowerCase();
-        if (/^ip\s*number$/.test(tl) && ipNumHeaderX === null) ipNumHeaderX = t.x;
-        else if (/^ip\s*name$/.test(tl) && ipNameHeaderX === null) ipNameHeaderX = t.x;
-        else if (/^days$|^no\.?\s*of/.test(tl) && t.x > 300 && daysHeaderX === null) daysHeaderX = t.x;
-        else if (/^wages$|^total\s*wages$/.test(tl) && t.x > 380 && wagesHeaderX === null) wagesHeaderX = t.x;
-        else if (/^contribution$|^ip\s*contrib/.test(tl) && t.x > 450 && ipContribHeaderX === null) ipContribHeaderX = t.x;
-        else if (/^reason$/.test(tl) && t.x > 520 && reasonHeaderX === null) reasonHeaderX = t.x;
+    const ipNumberHeader = pg.tokens.find((t) => /^ip\s*(number|no\.?)$/i.test(t.str.trim()));
+    const ipNameHeader = pg.tokens.find((t) => /^ip\s*name$/i.test(t.str.trim()));
+    const ipLabelTokens = pg.tokens.filter((t) => /^ip$/i.test(t.str.trim()));
+    const numberWords = pg.tokens.filter((t) => /^(number|no\.?)$/i.test(t.str.trim()));
+    const nameWords = pg.tokens.filter((t) => /^name$/i.test(t.str.trim()));
+    const splitIpNumber = ipLabelTokens.flatMap((ipWord) => numberWords
+      .filter((word) => Math.abs(ipWord.x - word.x) <= 18 && Math.abs(ipWord.y - word.y) <= 42)
+      .map(() => ({ x: ipWord.x, y: ipWord.y })))[0];
+    const splitIpName = ipLabelTokens.flatMap((ipWord) => nameWords
+      .filter((word) => Math.abs(ipWord.x - word.x) <= 18 && Math.abs(ipWord.y - word.y) <= 42)
+      .map(() => ({ x: ipWord.x, y: ipWord.y })))[0];
+    const numberHeader = ipNumberHeader ?? splitIpNumber;
+    const nameHeader = ipNameHeader ?? splitIpName;
+    if (numberHeader && ipNumHeaderX === null) ipNumHeaderX = numberHeader.x;
+    if (nameHeader && ipNameHeaderX === null) ipNameHeaderX = nameHeader.x;
+
+    const contributionHeaders = pg.tokens.filter((t) =>
+      /^(ip\s*contribution|ip\s*contrib(?:ution)?|employee\s*contribution|ip\s*share|contribution)$/i.test(t.str.trim())
+    ).map((t) => ({ x: t.x, y: t.y }));
+    const contributionWords = pg.tokens.filter((t) => /^contribution$/i.test(t.str.trim()));
+    for (const ipWord of ipLabelTokens) {
+      for (const contributionWord of contributionWords) {
+        if (Math.abs(ipWord.x - contributionWord.x) <= 18 && Math.abs(ipWord.y - contributionWord.y) <= 42) {
+          contributionHeaders.push({ x: ipWord.x, y: (ipWord.y + contributionWord.y) / 2 });
+        }
       }
-      if (ipNumHeaderX !== null && ipContribHeaderX !== null) break;
+    }
+    const employeeWords = pg.tokens.filter((t) => /^employee$/i.test(t.str.trim()));
+    for (const employeeWord of employeeWords) {
+      for (const contributionWord of contributionWords) {
+        if (Math.abs(employeeWord.x - contributionWord.x) <= 18 && Math.abs(employeeWord.y - contributionWord.y) <= 42) {
+          contributionHeaders.push({ x: employeeWord.x, y: (employeeWord.y + contributionWord.y) / 2 });
+        }
+      }
+    }
+    const headingAnchor = nameHeader ?? numberHeader;
+    if (headingAnchor && contributionHeaders.length) {
+      const nearTableHeading = contributionHeaders.filter((heading) =>
+        heading.x > headingAnchor.x && Math.abs(heading.y - headingAnchor.y) <= Math.max(42, pg.height * 0.08)
+      );
+      const distinctContributionXs = [...new Set(nearTableHeading.map((heading) => heading.x))];
+      if (distinctContributionXs.length > 1) {
+        ipContribHeadingAmbiguous = true;
+        warnings.push('Multiple IP contribution headings were found in the ESIC PDF. IP amounts were left blank for manual review.');
+      } else if (distinctContributionXs.length === 1 && ipContribHeaderX === null) {
+        ipContribHeaderX = distinctContributionXs[0];
+      }
     }
 
-    // Custom ESIC PDF fallback header check
     for (const t of pg.tokens) {
-      const tl = t.str.toLowerCase();
-      if (/^(ip\s*contrib|ip\s*contribution|employee\s*contrib|ip\s*share|esic\s*ip|esi\s*amt|contribution|amount|ip\s*amt)$/.test(tl)) {
-        ipContribHeaderX = ipContribHeaderX ?? t.x;
-      } else if (/^(total\s*wages|monthly\s*wages|wages|gross)$/.test(tl)) {
-        wagesHeaderX = wagesHeaderX ?? t.x;
-      }
+      const tl = t.str.trim().toLowerCase();
+      if (/^days$|^no\.?\s*of\s*days$/.test(tl) && daysHeaderX === null) daysHeaderX = t.x;
+      else if (/^(total\s*wages|monthly\s*wages|wages|gross)$/.test(tl) && wagesHeaderX === null) wagesHeaderX = t.x;
+      else if (/^reason$/.test(tl) && reasonHeaderX === null) reasonHeaderX = t.x;
     }
   }
 
   const parsed: EsicIpRow[] = [];
 
   if (ipNumHeaderX !== null && ipNameHeaderX !== null) {
-    const ipMinX = ipNumHeaderX - 30;
-    const ipMaxX = ipNameHeaderX - 12;
-    const nameMinX = ipNameHeaderX - 10;
-    const nameMaxX = (daysHeaderX ?? 360) - 8;
-    const daysX = daysHeaderX ?? 360;
-    const wagesX = wagesHeaderX ?? 420;
-    const contribX = ipContribHeaderX ?? 485;
-    const contribMaxX = (reasonHeaderX ?? 550) - 8;
-
     for (const pg of pages) {
-      let headerBottomY = 40;
-      for (const t of pg.tokens) {
-        if (t.y < 230 && /^(sno\.?|ip\s*number|days|wages|contribution|reason)$/i.test(t.str)) {
-          headerBottomY = Math.max(headerBottomY, t.y + 3);
-        }
-      }
+      const columns = [
+        { key: 'ip', x: ipNumHeaderX },
+        { key: 'name', x: ipNameHeaderX },
+        { key: 'days', x: daysHeaderX },
+        { key: 'wages', x: wagesHeaderX },
+        { key: 'contribution', x: ipContribHeaderX },
+        { key: 'reason', x: reasonHeaderX },
+      ].filter((column): column is { key: string; x: number } => column.x !== null)
+        .sort((a, b) => a.x - b.x);
+      const getBounds = (key: string): [number, number] | null => {
+        const index = columns.findIndex((column) => column.key === key);
+        if (index === -1) return null;
+        const current = columns[index].x;
+        const left = index > 0 ? (columns[index - 1].x + current) / 2 : 0;
+        const right = index < columns.length - 1 ? (current + columns[index + 1].x) / 2 : pg.width;
+        return [left, right];
+      };
+      const ipBounds = getBounds('ip')!;
+      const nameBounds = getBounds('name')!;
+      const daysBounds = getBounds('days');
+      const wagesBounds = getBounds('wages');
+      const contributionBounds = ipContribHeadingAmbiguous ? null : getBounds('contribution');
+      const reasonBounds = getBounds('reason');
+      const headerTextRx = /^(sno\.?|ip\s*(number|no\.?|name)|days|no\.?\s*of\s*days|wages|total\s*wages|ip\s*contribution|ip\s*contrib(?:ution)?|contribution|reason)$/i;
+      const headerBottomY = Math.max(0, ...pg.tokens
+        .filter((t) => t.y < pg.height * 0.45 && headerTextRx.test(t.str.trim()))
+        .map((t) => t.y + 3));
 
       let footerTopY = pg.height - 25;
       for (const t of pg.tokens) {
@@ -1328,8 +1380,8 @@ export async function parseEsicIpPdf(
           (t) =>
             t.y >= headerBottomY &&
             t.y <= footerTopY &&
-            t.x >= ipMinX &&
-            t.x <= ipMaxX &&
+            t.x >= ipBounds[0] &&
+            t.x < ipBounds[1] &&
             /^\d{10}$/.test(t.str)
         )
         .sort((a, b) => a.y - b.y);
@@ -1348,34 +1400,33 @@ export async function parseEsicIpPdf(
         const bandTokens = pg.tokens.filter((t) => t.y >= topY && t.y <= bottomY);
 
         const nameToks = bandTokens
-          .filter((t) => t.x >= nameMinX && t.x < nameMaxX)
+          .filter((t) => t.x >= nameBounds[0] && t.x < nameBounds[1])
           .sort((a, b) => a.y - b.y || a.x - b.x);
         const ipName = nameToks.map((t) => t.str).join(' ').replace(/\s+/g, ' ').trim();
         if (!ipName || isSummaryOrBlankName(ipName)) continue;
 
-        const daysTok = bandTokens
-          .filter((t) => t.x >= nameMaxX && t.x < wagesX - 15)
+        const daysTok = daysBounds ? bandTokens
+          .filter((t) => t.x >= daysBounds[0] && t.x < daysBounds[1])
           .map((t) => ({ ...t, val: parseNumericToken(t.str) }))
           .filter((t) => t.val !== null)
-          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0];
+          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0] : undefined;
 
-        const wagesTok = bandTokens
-          .filter((t) => t.x >= wagesX - 25 && t.x < contribX - 15)
+        const wagesTok = wagesBounds ? bandTokens
+          .filter((t) => t.x >= wagesBounds[0] && t.x < wagesBounds[1])
           .map((t) => ({ ...t, val: parseNumericToken(t.str) }))
           .filter((t) => t.val !== null)
-          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0];
+          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0] : undefined;
 
-        const contribTok = bandTokens
-          .filter((t) => t.x >= contribX - 20 && t.x < contribMaxX)
+        const contribTok = contributionBounds ? bandTokens
+          .filter((t) => t.x >= contributionBounds[0] && t.x < contributionBounds[1])
           .map((t) => ({ ...t, val: parseNumericToken(t.str) }))
           .filter((t) => t.val !== null)
-          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0];
+          .sort((a, b) => Math.abs(a.y - anchor.y) - Math.abs(b.y - anchor.y))[0] : undefined;
 
         const reasonText = bandTokens
           .filter(
             (t) =>
-              t.x >= (reasonHeaderX ?? 545) - 10 &&
-              t.x < pg.width &&
+              reasonBounds !== null && t.x >= reasonBounds[0] && t.x < reasonBounds[1] &&
               Math.abs(t.y - anchor.y) <= 14
           )
           .sort((a, b) => a.y - b.y || a.x - b.x)
@@ -1410,6 +1461,27 @@ export async function parseEsicIpPdf(
       /\b(grand\s*total|employer\s*code|challan|contribution\s*period|total\s*ip|summary|page\s*\d+|generated\s*on)\b/i;
 
     for (const pg of pages) {
+      const fallbackColumns = [
+        { key: 'ip', x: ipNumHeaderX },
+        { key: 'name', x: ipNameHeaderX },
+        { key: 'days', x: daysHeaderX },
+        { key: 'wages', x: wagesHeaderX },
+        { key: 'contribution', x: ipContribHeaderX },
+        { key: 'reason', x: reasonHeaderX },
+      ].filter((column): column is { key: string; x: number } => column.x !== null)
+        .sort((a, b) => a.x - b.x);
+      const fallbackBounds = (key: string): [number, number] | null => {
+        const index = fallbackColumns.findIndex((column) => column.key === key);
+        if (index === -1) return null;
+        const current = fallbackColumns[index].x;
+        return [
+          index > 0 ? (fallbackColumns[index - 1].x + current) / 2 : 0,
+          index < fallbackColumns.length - 1 ? (current + fallbackColumns[index + 1].x) / 2 : pg.width,
+        ];
+      };
+      const daysBounds = fallbackBounds('days');
+      const wagesBounds = fallbackBounds('wages');
+      const contributionBounds = ipContribHeadingAmbiguous ? null : fallbackBounds('contribution');
       const yRows: Array<{ y: number; tokens: PdfTextToken[] }> = [];
       for (const tok of pg.tokens) {
         const last = yRows[yRows.length - 1];
@@ -1458,36 +1530,26 @@ export async function parseEsicIpPdf(
         }
 
         const ipName = nameTokens.join(' ').replace(/\s+/g, ' ').trim();
-        if (!ipName || isSummaryOrBlankName(ipName) || numericTokens.length === 0) continue;
-        if (!ipNumber && ipContribHeaderX === null) continue;
+        if (!ipName || isSummaryOrBlankName(ipName)) continue;
 
         let esicIP: number | null = null;
         let wages: number | null = null;
         let paidDays: number | null = null;
 
-        if (ipContribHeaderX !== null) {
-          const closest = [...numericTokens].sort(
-            (a, b) => Math.abs(a.x - ipContribHeaderX!) - Math.abs(b.x - ipContribHeaderX!)
-          )[0];
-          if (closest && Math.abs(closest.x - ipContribHeaderX) <= 65) esicIP = closest.val;
+        if (contributionBounds) {
+          const contributionCell = numericTokens
+            .filter((item) => item.x >= contributionBounds[0] && item.x < contributionBounds[1])
+            .sort((a, b) => Math.abs(a.x - ipContribHeaderX!) - Math.abs(b.x - ipContribHeaderX!))[0];
+          if (contributionCell) esicIP = contributionCell.val;
         }
-        if (wagesHeaderX !== null) {
-          const closestWage = [...numericTokens].sort(
-            (a, b) => Math.abs(a.x - wagesHeaderX!) - Math.abs(b.x - wagesHeaderX!)
-          )[0];
-          if (closestWage && Math.abs(closestWage.x - wagesHeaderX) <= 65) wages = closestWage.val;
+        if (wagesBounds) {
+          const wagesCell = numericTokens.find((item) => item.x >= wagesBounds[0] && item.x < wagesBounds[1]);
+          if (wagesCell) wages = wagesCell.val;
         }
-        if (esicIP === null) {
-          const vals = numericTokens.map((n) => n.val);
-          if (vals.length >= 3) {
-            paidDays = vals[0] <= 31 ? vals[0] : null;
-            wages = wages ?? vals[1];
-            esicIP = vals[2];
-          } else {
-            esicIP = vals[vals.length - 1];
-          }
+        if (daysBounds) {
+          const daysCell = numericTokens.find((item) => item.x >= daysBounds[0] && item.x < daysBounds[1]);
+          if (daysCell && daysCell.val <= 31) paidDays = daysCell.val;
         }
-
         parsed.push({
           lineNumber: parsed.length + 1,
           ipNumber,
@@ -1504,6 +1566,9 @@ export async function parseEsicIpPdf(
     warnings.push(
       'No ESIC IP member rows (10-digit IP number + contribution) could be extracted from the PDF.'
     );
+  }
+  if (ipContribHeaderX === null && !ipContribHeadingAmbiguous) {
+    warnings.push('Could not identify an IP Contribution heading in the ESIC PDF. IP amounts were left blank for manual review.');
   }
 
   return { rows: parsed, warnings };

@@ -30,6 +30,7 @@ import { formatDiffINR, formatINR } from '../utils/formatters';
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
   periodLabel: string;
+  differenceThreshold: number;
   showDemoBanner: boolean;
   isRealData?: boolean;
   readOnly?: boolean;
@@ -41,6 +42,7 @@ interface DashboardPageProps {
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
   periodLabel,
+  differenceThreshold,
   showDemoBanner,
   isRealData = false,
   readOnly = false,
@@ -488,6 +490,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {visibleRecords.slice(0, 120).map((rec) => {
                 const eeDiff = formatDiffINR(rec.excelEE, rec.epfEE);
                 const ipDiff = formatDiffINR(rec.excelIP, rec.esicIP);
+                const eeOverThreshold = rec.excelEE !== null && rec.epfEE !== null && Math.abs(rec.excelEE - rec.epfEE) > differenceThreshold;
+                const ipOverThreshold = rec.excelIP !== null && rec.esicIP !== null && Math.abs(rec.excelIP - rec.esicIP) > differenceThreshold;
 
                 return (
                   <tr
@@ -525,7 +529,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       className={`py-1.5 px-1 text-center align-middle font-mono font-semibold tabular-nums whitespace-nowrap ${
                         eeDiff.isBlankOrMissing
                           ? 'text-[#64748B]'
-                          : eeDiff.hasVariance
+                          : eeOverThreshold
                           ? 'text-[#F43F5E]'
                           : 'text-[#10B981]'
                       }`}
@@ -560,7 +564,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       className={`py-1.5 px-1 text-center align-middle font-mono font-semibold tabular-nums whitespace-nowrap ${
                         ipDiff.isBlankOrMissing
                           ? 'text-[#64748B]'
-                          : ipDiff.hasVariance
+                          : ipOverThreshold
                           ? 'text-[#F43F5E]'
                           : 'text-[#10B981]'
                       }`}

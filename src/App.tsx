@@ -819,6 +819,7 @@ export default function App() {
               <DashboardPage
                 records={currentRecords}
                 periodLabel={currentPeriodLabel}
+                differenceThreshold={settings.differenceThreshold}
                 showDemoBanner={settings.showDemoBanner}
                 isRealData={isCurrentPeriodReal}
                 onNavigate={handleNavigate}
