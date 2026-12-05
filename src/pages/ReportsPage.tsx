@@ -57,7 +57,7 @@ interface ReportDraft {
   includeEsicNoWork: boolean;
   includeAboveThreshold: boolean;
   includeMissingIdentifiers: boolean;
-  missingUanNameSelections: Record<string, string>;
+  identifierSelections: Record<string, { uan?: string; ipNumber?: string }>;
   recordScope: 'open' | 'mismatch' | 'needs-review' | 'blank-ip' | 'missing';
   readyWithExceptions: boolean;
 }
@@ -139,7 +139,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       includeEsicNoWork: true,
       includeAboveThreshold: true,
       includeMissingIdentifiers: true,
-      missingUanNameSelections: {},
+      identifierSelections: {},
       recordScope: 'open',
       readyWithExceptions: false,
     });
@@ -165,50 +165,53 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const threshold = settings.differenceThreshold;
     const pfVariance = (r: EmployeeAuditRecord) => r.excelEE !== null && r.epfEE !== null && Math.abs(r.excelEE - r.epfEE) > threshold;
     const esicVariance = (r: EmployeeAuditRecord) => r.excelIP !== null && r.esicIP !== null && Math.abs(r.excelIP - r.esicIP) > threshold;
-    const table = (title: string, rows: EmployeeAuditRecord[], cells: (r: EmployeeAuditRecord, i: number) => string, headings = 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC amount') =>
+    const table = (title: string, rows: EmployeeAuditRecord[], cells: (r: EmployeeAuditRecord, i: number) => string, headings = 'Employee code|Employee name|UAN|IP number|PF amount|ESIC amount') =>
       `<section class="requirement-section"><h2>${escapeHtml(title)}</h2>${rows.length ? `<table class="audit-table"><thead><tr>${headings.split('|').map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr>${cells(r, i)}</tr>`).join('')}</tbody></table>` : '<p class="empty-state">No employees in this section.</p>'}</section>`;
     const td = (value: unknown) => `<td>${escapeHtml(String(value ?? '—'))}</td>`;
     const parts: string[] = [];
-    if (reportDraft.includeMissingUan) parts.push(table('Employees with UAN unavailable', sectionRecords.filter((r) => !r.uan), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}${td(`${reportDraft.missingUanNameSelections[r.id] || 'Select employee name in the report editor'} · ☐ Verified`)}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC amount|Selected employee / verification'));
-    if (reportDraft.includeUanNotInEcr) parts.push(table('UAN available but not found in PF ECR', sectionRecords.filter((r) => Boolean(r.uan) && r.epfEE === null), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td('Not found in ECR')}`, 'Employee code|Employee name|UAN|ESIC number|Excel PF EE|PF ECR'));
-    if (reportDraft.includePfDiscrepancy) parts.push(table('Salary statement and PF ECR discrepancy', sectionRecords.filter(pfVariance), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.epfEE === null ? '—' : formatINR(r.epfEE))}`, 'Employee code|Employee name|UAN|ESIC number|Excel PF EE|PF ECR EE'));
-    if (reportDraft.includeEsicNotPaid) parts.push(table('ESIC deducted but not paid', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && (r.esicIP === null || r.esicIP === 0)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC deducted'));
-    if (reportDraft.includeEsicNoWork) parts.push(table('ESIC deducted but challan status is No Work', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && /no\s*work/i.test(r.esicReason ?? '')), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC deducted'));
-    if (reportDraft.includeAboveThreshold) parts.push(table(`PF / ESIC differences above ₹${threshold}`, sectionRecords.filter((r) => pfVariance(r) || esicVariance(r)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(formatDiffINR(r.excelEE, r.epfEE).text)}${td(formatDiffINR(r.excelIP, r.esicIP).text)}`, 'Employee code|Employee name|UAN|ESIC number|PF difference|ESIC difference'));
+    if (reportDraft.includeMissingUan) parts.push(table('Employees with UAN unavailable', sectionRecords.filter((r) => !r.uan), (r) => `${td(r.empCode)}${td(r.name)}${td(selectedIdentifier(r, reportDraft, 'uan'))}${td(selectedIdentifier(r, reportDraft, 'ipNumber'))}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC amount'));
+    if (reportDraft.includeUanNotInEcr) parts.push(table('UAN available but not found in PF ECR', sectionRecords.filter((r) => Boolean(r.uan) && r.epfEE === null), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td('Not found in ECR')}`, 'Employee code|Employee name|UAN|IP number|Excel PF EE|PF ECR'));
+    if (reportDraft.includePfDiscrepancy) parts.push(table('Salary statement and PF ECR discrepancy', sectionRecords.filter(pfVariance), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.epfEE === null ? '—' : formatINR(r.epfEE))}`, 'Employee code|Employee name|UAN|IP number|Excel PF EE|PF ECR EE'));
+    if (reportDraft.includeEsicNotPaid) parts.push(table('ESIC deducted but not paid', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && (r.esicIP === null || r.esicIP === 0)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC deducted'));
+    if (reportDraft.includeEsicNoWork) parts.push(table('ESIC deducted but challan status is No Work', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && /no\s*work/i.test(r.esicReason ?? '')), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC deducted'));
+    if (reportDraft.includeAboveThreshold) parts.push(table(`PF / ESIC differences above ₹${threshold}`, sectionRecords.filter((r) => pfVariance(r) || esicVariance(r)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(formatDiffINR(r.excelEE, r.epfEE).text)}${td(formatDiffINR(r.excelIP, r.esicIP).text)}`, 'Employee code|Employee name|UAN|IP number|PF difference|ESIC difference'));
     if (reportDraft.includeMissingIdentifiers) {
       const optionalRows = sectionRecords;
       const hasPfNumber = optionalRows.some((r) => r.pfNumber);
       const hasLocation = optionalRows.some((r) => r.location);
-      const headings = ['Sr. No.','Emp code','UAN','ESIC number',...(hasPfNumber ? ['PF number'] : []),'Name','PF','ESIC','Contractor',...(hasLocation ? ['Location'] : [])];
-      parts.push(table('PF / ESIC identifiers unavailable', optionalRows.filter((r) => !r.uan || !r.ipNumber), (r, i) => [td(i + 1),td(r.empCode),td(r.uan),td(r.ipNumber),...(hasPfNumber ? [td(r.pfNumber)] : []),td(r.name),td(r.excelEE === null ? '—' : formatINR(r.excelEE)),td(r.excelIP === null ? '—' : formatINR(r.excelIP)),td(r.contractorName),...(hasLocation ? [td(r.location)] : [])].join(''), headings.join('|')));
+      const headings = ['Sr. No.','Emp code','UAN','IP number',...(hasPfNumber ? ['PF number'] : []),'Name','PF','ESIC','Contractor',...(hasLocation ? ['Location'] : [])];
+      parts.push(table('PF / IP identifiers unavailable', optionalRows.filter((r) => !r.uan || !r.ipNumber), (r, i) => [td(i + 1),td(r.empCode),td(selectedIdentifier(r, reportDraft, 'uan')),td(selectedIdentifier(r, reportDraft, 'ipNumber')),...(hasPfNumber ? [td(r.pfNumber)] : []),td(r.name),td(r.excelEE === null ? '—' : formatINR(r.excelEE)),td(r.excelIP === null ? '—' : formatINR(r.excelIP)),td(r.contractorName),...(hasLocation ? [td(r.location)] : [])].join(''), headings.join('|')));
     }
     return parts.join('');
   };
+
+  const selectedIdentifier = (record: EmployeeAuditRecord, draft: ReportDraft, key: 'uan' | 'ipNumber') =>
+    (draft.identifierSelections[record.id]?.[key] ?? record[key])?.trim() || null;
 
   const missingIdentifierSummary = (record: EmployeeAuditRecord, includePfNumber: boolean) => {
     const missing: string[] = [];
     if (!record.uan) missing.push('UAN');
     if (includePfNumber && !record.pfNumber) missing.push('PF number');
-    if (!record.ipNumber) missing.push('ESIC / IP number');
-    return missing.length ? `Unavailable: ${missing.join(', ')}` : 'All tracked identifiers available';
+    if (!record.ipNumber) missing.push('IP number');
+    return missing.length ? `Source missing: ${missing.join(', ')}` : 'All tracked identifiers available';
   };
 
-  const buildCompactEmployeeTable = (employeeRows: EmployeeAuditRecord[]) => {
+  const buildCompactEmployeeTable = (employeeRows: EmployeeAuditRecord[], reportDraft: ReportDraft) => {
     const includePfNumber = employeeRows.some((record) => Boolean(record.pfNumber));
     const cellStyle = 'padding:4pt 5pt;border:1px solid #d8d2e4;vertical-align:top;line-height:1.25;';
     const headerStyle = `${cellStyle}background:#f3efff;color:#24304a;font-size:7pt;font-weight:bold;text-align:left;`;
     const bodyCell = (content: string) => `<td style="${cellStyle}font-size:7.5pt;">${content}</td>`;
     const rows = employeeRows.map((record) => {
       const identifiers = [
-        `<b>UAN:</b> ${escapeHtml(record.uan ?? 'Unavailable')}`,
-        ...(includePfNumber ? [`<b>PF:</b> ${escapeHtml(record.pfNumber ?? 'Unavailable')}`] : []),
-        `<b>ESIC / IP:</b> ${escapeHtml(record.ipNumber ?? 'Unavailable')}`,
+        `<b>UAN:</b> ${escapeHtml(selectedIdentifier(record, reportDraft, 'uan') ?? 'Unavailable')}`,
+        ...(includePfNumber ? [`<b>PF number:</b> ${escapeHtml(record.pfNumber ?? 'Unavailable')}`] : []),
+        `<b>IP number:</b> ${escapeHtml(selectedIdentifier(record, reportDraft, 'ipNumber') ?? 'Unavailable')}`,
       ].join('<br>');
       const pf = `Excel ${record.excelEE === null ? 'Blank' : escapeHtml(formatINR(record.excelEE))}<br>ECR ${record.epfEE === null ? 'Missing' : escapeHtml(formatINR(record.epfEE))}<br>Diff ${escapeHtml(formatDiffINR(record.excelEE, record.epfEE).text)}`;
       const esic = `Excel ${record.excelIP === null ? 'Blank' : escapeHtml(formatINR(record.excelIP))}<br>Challan ${record.esicIP === null ? 'Missing' : escapeHtml(formatINR(record.esicIP))}<br>Diff ${escapeHtml(formatDiffINR(record.excelIP, record.esicIP).text)}`;
       return `<tr>${bodyCell(`<b>${escapeHtml(record.name)}</b><br>${escapeHtml(record.empCode)} · ${escapeHtml(record.department)}`)}${bodyCell(identifiers)}${bodyCell(pf)}${bodyCell(esic)}${bodyCell(escapeHtml(record.status))}${bodyCell(escapeHtml(missingIdentifierSummary(record, includePfNumber)))}</tr>`;
     }).join('');
-    const headers = ['Employee', 'Identifiers', 'PF EE · Excel / ECR / diff', 'ESIC IP · Excel / challan / diff', 'Verification', 'Identifier availability'];
+    const headers = ['Employee', 'UAN / PF / IP identifiers', 'PF EE · Excel / ECR / diff', 'ESIC IP · Excel / challan / diff', 'Verification', 'Identifier availability'];
     return `<table class="compact-employee-table" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;margin:6pt 0 10pt;table-layout:fixed;"><thead><tr>${headers.map((header) => `<th style="${headerStyle}">${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
   };
 
@@ -234,6 +237,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     { label: 'EPF ECR PDF', doc: uploadedDocs.epf },
     { label: 'ESIC IP PDF', doc: uploadedDocs.esic },
   ].filter((source): source is { label: string; doc: UploadedDocState } => Boolean(source.doc));
+  const availableUanIds = useMemo(
+    () => [...new Set(records.map((record) => record.uan).filter((value): value is string => Boolean(value)))],
+    [records]
+  );
+  const availableIpIds = useMemo(
+    () => [...new Set(records.map((record) => record.ipNumber).filter((value): value is string => Boolean(value)))],
+    [records]
+  );
   const exportFileBase = (reportDraft: ReportDraft) => {
     const reportName = safeFileName(reportDraft.title);
     const periodName = safeFileName(periodLabel);
@@ -254,7 +265,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const hasPfNumber = optionalRows.some((r) => Boolean(r.pfNumber));
     const hasLocation = optionalRows.some((r) => Boolean(r.location));
     const headers = [
-      'Employee Code', 'Employee Name', 'Department', 'UAN', 'ESIC IP',
+      'Employee Code', 'Employee Name', 'Department', 'UAN', 'IP Number',
       ...(hasPfNumber ? ['PF Number'] : []), ...(hasLocation ? ['Location'] : []),
       'Attendance', 'Excel EE', 'EPF EE', 'EE Difference', 'Excel IP', 'ESIC IP Amount',
       'IP Difference', 'Verification Status', 'Included report sections',
@@ -267,8 +278,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         record.empCode,
         record.name,
         record.department,
-        record.uan ?? 'UNMAPPED',
-        record.ipNumber ?? 'UNMAPPED',
+        selectedIdentifier(record, reportDraft, 'uan') ?? 'UNAVAILABLE',
+        selectedIdentifier(record, reportDraft, 'ipNumber') ?? 'UNAVAILABLE',
         ...(hasPfNumber ? [record.pfNumber ?? ''] : []), ...(hasLocation ? [record.location ?? ''] : []),
         `${record.attendanceDays}/${record.workingDays}`,
         record.excelEE === null ? 'BLANK' : record.excelEE,
@@ -336,7 +347,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       : 'Draft';
     const countFor = (status: string) =>
       reportDraft.report.subset.filter((record) => record.status === status).length;
-    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords, reportDraft) : '';
     const paragraphize = (value: string) => escapeHtml(value).replace(/\r?\n/g, '<br>');
     const emptyMessage = reportDraft.report.subset.length === 0 && reportDraft.report.id === 'mismatch-report'
       ? 'No contribution mismatches were identified in this period.'
@@ -424,7 +435,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       amountRow(challanLabel, challanValue) +
       amountRow('Difference', difference, true) +
       '</table>';
-    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords, reportDraft) : '';
     const emptyMessage = reportDraft.report.id === 'mismatch-report' && reportDraft.report.subset.length === 0
       ? 'No contribution mismatches were identified in this period.'
       : reportDraft.report.id === 'unmatched-employee' && reportDraft.report.subset.length === 0
@@ -655,34 +666,43 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     ['includeReviewDecisions', 'Manual review decisions'],
                     ['includeSources', 'Source files'],
                     ['includeRecommendations', 'Recommendations'],
-                    ['includeMissingUan', 'Employees with UAN unavailable + name verification'],
+                    ['includeMissingUan', 'Employees with UAN unavailable + identifier verification'],
                     ['includeUanNotInEcr', 'UAN available but not found in PF ECR'],
                     ['includePfDiscrepancy', 'Salary statement and PF ECR discrepancy'],
-                    ['includeEsicNotPaid', 'ESIC deducted but not paid (show ESIC number)'],
+                    ['includeEsicNotPaid', 'ESIC deducted but not paid (show IP number)'],
                     ['includeEsicNoWork', 'ESIC deducted but challan says No Work'],
                     ['includeAboveThreshold', 'PF / ESIC differences above threshold'],
-                    ['includeMissingIdentifiers', 'Missing UAN / ESIC number table'],
+                    ['includeMissingIdentifiers', 'Missing UAN / IP number table'],
                   ] as const).map(([key, label]) => (
                     <label key={key} className="flex items-center justify-between gap-2 py-1 text-[11px] font-medium text-[#334155] cursor-pointer">
                       <span>{label}</span><input type="checkbox" checked={draft[key]} onChange={() => setDraft({ ...draft, [key]: !draft[key] })} className="w-3.5 h-3.5 accent-[#9A7AF1] cursor-pointer" />
                     </label>
                   ))}
                 </fieldset>
-                {draft.includeMissingUan && records.some((record) => !record.uan) && (
+                {(draft.includeMissingUan || draft.includeMissingIdentifiers) && records.some((record) => !record.uan || !record.ipNumber) && (
                   <fieldset className="p-2.5 border border-[#E2DCD5] rounded-[4px] bg-white">
-                    <legend className="px-1 text-xs font-bold text-[#0F172A]">Verify names for missing UAN records</legend>
-                    <p className="mb-2 text-[10px] text-[#64748B]">Choose the employee name to show in the exported report for each record without a UAN.</p>
+                    <legend className="px-1 text-xs font-bold text-[#0F172A]">Verify missing employee identifiers</legend>
+                    <p className="mb-2 text-[10px] text-[#64748B]">Search for the correct UAN and IP Number for each employee. These selections are shown in this report.</p>
                     <div className="space-y-2">
-                      {records.filter((record) => !record.uan).map((record) => (
-                        <label key={record.id} className="block text-[10px] font-semibold text-[#334155]">
-                          {record.empCode} · {record.name}
-                          <select value={draft.missingUanNameSelections[record.id] ?? ''} onChange={(event) => setDraft({ ...draft, missingUanNameSelections: { ...draft.missingUanNameSelections, [record.id]: event.target.value } })} className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px]">
-                            <option value="">Use current employee name</option>
-                            {[...new Set(records.map((item) => item.name).filter(Boolean))].map((name) => <option key={name} value={name}>{name}</option>)}
-                          </select>
-                        </label>
-                      ))}
+                      {records.filter((record) => !record.uan || !record.ipNumber).map((record) => {
+                        const selection = draft.identifierSelections[record.id] ?? {};
+                        return (
+                          <div key={record.id} className="rounded-[4px] border border-[#E2DCD5] p-2">
+                            <div className="mb-1 text-[10px] font-bold text-[#334155]">{record.empCode} · {record.name}</div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <label className="block text-[10px] font-semibold text-[#334155]">UAN
+                                <input list="available-uan-numbers" value={selection.uan ?? record.uan ?? ''} onChange={(event) => setDraft({ ...draft, identifierSelections: { ...draft.identifierSelections, [record.id]: { ...selection, uan: event.target.value } } })} placeholder="Search UAN..." className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
+                              </label>
+                              <label className="block text-[10px] font-semibold text-[#334155]">IP Number
+                                <input list="available-ip-numbers" value={selection.ipNumber ?? record.ipNumber ?? ''} onChange={(event) => setDraft({ ...draft, identifierSelections: { ...draft.identifierSelections, [record.id]: { ...selection, ipNumber: event.target.value } } })} placeholder="Search IP number..." className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
+                    <datalist id="available-uan-numbers">{availableUanIds.map((value) => <option key={value} value={value} />)}</datalist>
+                    <datalist id="available-ip-numbers">{availableIpIds.map((value) => <option key={value} value={value} />)}</datalist>
                   </fieldset>
                 )}
                 {([
