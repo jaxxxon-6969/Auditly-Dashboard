@@ -185,6 +185,33 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return parts.join('');
   };
 
+  const missingIdentifierSummary = (record: EmployeeAuditRecord, includePfNumber: boolean) => {
+    const missing: string[] = [];
+    if (!record.uan) missing.push('UAN');
+    if (includePfNumber && !record.pfNumber) missing.push('PF number');
+    if (!record.ipNumber) missing.push('ESIC / IP number');
+    return missing.length ? `Unavailable: ${missing.join(', ')}` : 'All tracked identifiers available';
+  };
+
+  const buildCompactEmployeeTable = (employeeRows: EmployeeAuditRecord[]) => {
+    const includePfNumber = employeeRows.some((record) => Boolean(record.pfNumber));
+    const cellStyle = 'padding:4pt 5pt;border:1px solid #d8d2e4;vertical-align:top;line-height:1.25;';
+    const headerStyle = `${cellStyle}background:#f3efff;color:#24304a;font-size:7pt;font-weight:bold;text-align:left;`;
+    const bodyCell = (content: string) => `<td style="${cellStyle}font-size:7.5pt;">${content}</td>`;
+    const rows = employeeRows.map((record) => {
+      const identifiers = [
+        `<b>UAN:</b> ${escapeHtml(record.uan ?? 'Unavailable')}`,
+        ...(includePfNumber ? [`<b>PF:</b> ${escapeHtml(record.pfNumber ?? 'Unavailable')}`] : []),
+        `<b>ESIC / IP:</b> ${escapeHtml(record.ipNumber ?? 'Unavailable')}`,
+      ].join('<br>');
+      const pf = `Excel ${record.excelEE === null ? 'Blank' : escapeHtml(formatINR(record.excelEE))}<br>ECR ${record.epfEE === null ? 'Missing' : escapeHtml(formatINR(record.epfEE))}<br>Diff ${escapeHtml(formatDiffINR(record.excelEE, record.epfEE).text)}`;
+      const esic = `Excel ${record.excelIP === null ? 'Blank' : escapeHtml(formatINR(record.excelIP))}<br>Challan ${record.esicIP === null ? 'Missing' : escapeHtml(formatINR(record.esicIP))}<br>Diff ${escapeHtml(formatDiffINR(record.excelIP, record.esicIP).text)}`;
+      return `<tr>${bodyCell(`<b>${escapeHtml(record.name)}</b><br>${escapeHtml(record.empCode)} · ${escapeHtml(record.department)}`)}${bodyCell(identifiers)}${bodyCell(pf)}${bodyCell(esic)}${bodyCell(escapeHtml(record.status))}${bodyCell(escapeHtml(missingIdentifierSummary(record, includePfNumber)))}</tr>`;
+    }).join('');
+    const headers = ['Employee', 'Identifiers', 'PF EE · Excel / ECR / diff', 'ESIC IP · Excel / challan / diff', 'Verification', 'Identifier availability'];
+    return `<table class="compact-employee-table" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;margin:6pt 0 10pt;table-layout:fixed;"><thead><tr>${headers.map((header) => `<th style="${headerStyle}">${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
+  };
+
   const draftRecords = draft ? getDraftRecords(draft) : [];
   const relatedCandidates = draft
     ? candidates.filter((candidate) =>
@@ -231,7 +258,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       ...(hasPfNumber ? ['PF Number'] : []), ...(hasLocation ? ['Location'] : []),
       'Attendance', 'Excel EE', 'EPF EE', 'EE Difference', 'Excel IP', 'ESIC IP Amount',
       'IP Difference', 'Verification Status', 'Included report sections',
-      ...(reportDraft.includeReviewDecisions ? ['Manual Review'] : []), 'Audit Notes',
+      ...(reportDraft.includeReviewDecisions ? ['Manual Review'] : []), 'Identifier availability',
     ];
     const rows = reportDraft.includeEmployeeDetails ? reportRecords.map((record) => {
       const eeDiff = formatDiffINR(record.excelEE, record.epfEE);
@@ -252,9 +279,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         ipDiff.text,
         record.status,
       ];
-      const auditNote = record.flagReason && record.sourceNotes && record.flagReason !== record.sourceNotes
-        ? `${record.flagReason} ${record.sourceNotes}`
-        : record.flagReason || record.sourceNotes || '-';
       const sectionTags = [
         reportDraft.includeMissingUan && !record.uan ? 'UAN unavailable' : '',
         reportDraft.includeUanNotInEcr && Boolean(record.uan) && record.epfEE === null ? 'UAN not found in PF ECR' : '',
@@ -268,7 +292,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       if (reportDraft.includeReviewDecisions) {
         row.push((reviewByEmployee.get(record.id) ?? []).join('; ') || '-');
       }
-      row.push(auditNote);
+      row.push(missingIdentifierSummary(record, hasPfNumber));
       return row;
     }) : [];
     const reportFields = [
@@ -298,12 +322,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   const buildReportHtml = (reportDraft: ReportDraft) => {
     const reportRecords = getDraftRecords(reportDraft);
-    const reviewByEmployee = new Map<string, string[]>();
-    relatedCandidates.forEach((candidate) => {
-      const current = reviewByEmployee.get(candidate.employeeRecordId) ?? [];
-      current.push(`${candidate.pdfSource}: ${candidate.decision}`);
-      reviewByEmployee.set(candidate.employeeRecordId, current);
-    });
     const reportCandidates = candidates.filter((candidate) =>
       reportRecords.some((record) => record.id === candidate.employeeRecordId)
     );
@@ -318,29 +336,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       : 'Draft';
     const countFor = (status: string) =>
       reportDraft.report.subset.filter((record) => record.status === status).length;
-    const employeeCards = reportDraft.includeEmployeeDetails ? reportRecords.map((record) => {
-      const eeDiff = formatDiffINR(record.excelEE, record.epfEE);
-      const ipDiff = formatDiffINR(record.excelIP, record.esicIP);
-      const reviewText = (reviewByEmployee.get(record.id) ?? []).join('; ') || 'No manual review decision';
-      const auditNote = record.flagReason && record.sourceNotes && record.flagReason !== record.sourceNotes
-        ? `${record.flagReason} ${record.sourceNotes}`
-        : record.flagReason || record.sourceNotes || 'No audit notes';
-      const statusClass = record.status === 'Matched'
-        ? 'status-matched'
-        : record.status === 'Mismatch'
-        ? 'status-mismatch'
-        : 'status-review';
-      return `<article class="employee-card">
-        <div class="employee-head"><div><div class="record-label">EMPLOYEE RECORD</div><h3>${escapeHtml(record.name)}</h3><div class="employee-sub">${escapeHtml(record.empCode)} <span>&bull;</span> ${escapeHtml(record.department)} <span>&bull;</span> Attendance ${record.attendanceDays}/${record.workingDays} days</div></div><span class="status ${statusClass}">${escapeHtml(record.status)}</span></div>
-        <div class="identifiers"><strong>IDENTIFIERS</strong><div class="identifier-values"><span><small>UAN</small>${escapeHtml(record.uan ?? 'Unmapped')}</span><span><small>ESIC IP</small>${escapeHtml(record.ipNumber ?? 'Unmapped')}</span></div></div>
-        <div class="contribution-grid">
-          <section class="contribution-block epf"><strong>EPF employee contribution</strong><div class="amount-line"><span>Excel register</span><b>${record.excelEE === null ? 'Blank' : escapeHtml(formatINR(record.excelEE))}</b></div><div class="amount-line"><span>EPF challan</span><b>${record.epfEE === null ? 'Missing' : escapeHtml(formatINR(record.epfEE))}</b></div><div class="amount-line difference"><span>Difference</span><b>${escapeHtml(eeDiff.text)}</b></div></section>
-          <section class="contribution-block esic"><strong>ESIC contribution</strong><div class="amount-line"><span>Excel register</span><b>${record.excelIP === null ? 'Blank' : escapeHtml(formatINR(record.excelIP))}</b></div><div class="amount-line"><span>ESIC challan</span><b>${record.esicIP === null ? 'Missing' : escapeHtml(formatINR(record.esicIP))}</b></div><div class="amount-line difference"><span>Difference</span><b>${escapeHtml(ipDiff.text)}</b></div></section>
-        </div>
-        ${reportDraft.includeReviewDecisions ? `<p class="review-detail"><strong>MANUAL REVIEW</strong><br>${escapeHtml(reviewText)}</p>` : ''}
-        <p class="audit-note"><strong>AUDIT NOTES</strong><br>${escapeHtml(auditNote)}</p>
-      </article>`;
-    }).join('') : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
     const paragraphize = (value: string) => escapeHtml(value).replace(/\r?\n/g, '<br>');
     const emptyMessage = reportDraft.report.subset.length === 0 && reportDraft.report.id === 'mismatch-report'
       ? 'No contribution mismatches were identified in this period.'
@@ -363,7 +359,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(reportDraft.title)}</title>
       <style>
-      .requirement-section{margin:18px 0;break-inside:auto}.requirement-section h2{font-size:14px;border-bottom:2px solid #1e293b;padding-bottom:6px}.audit-table{width:100%;border-collapse:collapse;font-size:9px;margin:8px 0 16px}.audit-table th{background:#f3efff;text-align:left}.audit-table th,.audit-table td{border:1px solid #cbd5e1;padding:6px;vertical-align:top}.audit-table tr:nth-child(even){background:#faf8ff}
+      .requirement-section{margin:18px 0;break-inside:auto}.requirement-section h2{font-size:14px;border-bottom:2px solid #1e293b;padding-bottom:6px}.audit-table{width:100%;border-collapse:collapse;font-size:9px;margin:8px 0 16px}.audit-table th{background:#f3efff;text-align:left}.audit-table th,.audit-table td{border:1px solid #cbd5e1;padding:6px;vertical-align:top}.audit-table tr:nth-child(even){background:#faf8ff}.compact-employee-table{font-size:7.5pt;table-layout:fixed}.compact-employee-table th,.compact-employee-table td{overflow-wrap:anywhere}.compact-employee-table tr:nth-child(even){background:#faf8ff}@media(max-width:650px){.compact-employee-table{font-size:6.5pt}.compact-employee-table td,.compact-employee-table th{padding:3px!important}}
         @page{size:${reportDraft.pageSize} portrait;margin:13mm}*{box-sizing:border-box}body{font:10.5pt Arial,sans-serif;color:#172033;margin:22px;line-height:1.5;background:#f5f3f8}.report-sheet{max-width:980px;margin:0 auto;background:#fff;padding:22px;border:1px solid #d8d2e4}.masthead{background:#172033;color:#fff;padding:20px 22px;margin:-22px -22px 18px;border-bottom:5px solid #9a7af1}.brand{display:flex;align-items:center;gap:9px;color:#e8defe;font-size:9pt;font-weight:bold;letter-spacing:.08em}.brand-mark{display:grid;place-items:center;width:27px;height:27px;background:#9a7af1;color:#fff;border:2px solid #fff;font-weight:bold}.brand small{display:block;margin-top:3px;color:#c7d2e2;font-size:6.5pt;letter-spacing:.12em}.report-kicker{margin-top:17px;color:#c4b5fd;font-size:8pt;font-weight:bold;letter-spacing:.12em}.masthead h1{font-size:23pt;line-height:1.2;margin:5px 0 14px;color:#fff}.meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;color:#e2e8f0;font-size:9pt}.meta-grid span{display:block;color:#b7c2d3;font-size:7pt;font-weight:bold;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px}.scope-note{display:inline-block;border:1px solid #c4b5fd;background:#f3efff;color:#5b36a7;border-radius:3px;padding:5px 9px;margin:0 0 10px;font-size:8pt;font-weight:bold}.readiness{border:1px solid #8b6de0;border-left:5px solid #8b6de0;background:#f3efff;padding:9px 12px;margin:0 0 17px;font-weight:bold;color:#41277c}.readiness-warning{border-color:#f59e0b;border-left-color:#f59e0b;background:#fff7e6;color:#713f12}h2{font-size:14pt;margin:20px 0 9px;padding:0 0 6px;border-bottom:2px solid #e8e2f2;color:#24304a}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}.summary div{border:1px solid #ddd5eb;border-top:4px solid #9a7af1;border-radius:3px;padding:10px 11px;background:#faf8ff}.summary div:nth-child(2){border-top-color:#10b981;background:#f2fbf7}.summary div:nth-child(3){border-top-color:#f43f5e;background:#fff5f6}.summary div:nth-child(4){border-top-color:#f59e0b;background:#fff9ed}.summary b{display:block;font-size:8pt;color:#64748b;text-transform:uppercase;letter-spacing:.05em}.summary strong{display:block;font-size:16pt;margin-top:3px}.source-item{border-left:4px solid #10b981;background:#f2fbf7;padding:9px 12px;margin:8px 0;font-size:9pt}p{line-height:1.55;margin:9px 0}.section-caption{margin:-3px 0 11px;color:#64748b;font-size:9pt}.employee-card{border:1px solid #d3c9e8;border-left:6px solid #8b6de0;background:#fcfbff;padding:17px 18px;margin:15px 0 18px;break-inside:avoid;page-break-inside:avoid}.employee-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;border-bottom:2px solid #e9e2f5;padding-bottom:12px;margin-bottom:12px}.employee-head h3{font-size:15pt;line-height:1.3;margin:3px 0 4px;overflow-wrap:anywhere}.record-label{font-size:7pt;color:#7b61c8;font-weight:bold;letter-spacing:.12em}.employee-sub{font-size:9pt;color:#596579}.employee-sub span{color:#a78bfa;padding:0 3px}.status{font-size:8pt;font-weight:bold;border:1px solid #cbd5e1;border-radius:3px;padding:5px 8px;white-space:nowrap;background:#fff}.status-matched{background:#e7f7ee;color:#11613c}.status-mismatch{background:#fff0f0;color:#aa2430}.status-review{background:#fff6df;color:#805400}.identifiers{margin:0 0 12px;padding:10px 12px;border:1px solid #e5e7eb;border-radius:3px;background:#f8fafc;font-size:8pt;color:#475569}.identifiers>strong,.review-detail>strong,.audit-note>strong{font-size:7pt;color:#6d58ad;letter-spacing:.08em}.identifier-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px;font-size:9pt;color:#172033;overflow-wrap:anywhere}.identifier-values small{display:block;color:#64748b;font-size:7pt;font-weight:bold;margin-bottom:2px}.contribution-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}.contribution-block{font-size:9pt;padding:11px 12px;background:#f5f1ff;border:1px solid #d9cff0;border-top:3px solid #9a7af1;border-radius:3px}.contribution-block.esic{background:#eefaf6;border-color:#cbe9dd;border-top-color:#10b981}.contribution-block>strong{display:block;margin-bottom:7px;color:#33245c;font-size:9pt}.contribution-block.esic>strong{color:#155c45}.amount-line{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid rgba(100,116,139,.16);font-size:8.5pt}.amount-line span{color:#64748b}.amount-line b{text-align:right;overflow-wrap:anywhere}.amount-line.difference{font-weight:bold}.review-detail{font-size:9pt;margin:12px 0;padding:10px 12px;background:#fff8e8;border-left:4px solid #f59e0b}.audit-note{font-size:9pt;margin:12px 0 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #94a3b8;overflow-wrap:anywhere}.empty-state{border:1px solid #a7d8c3;border-left:5px solid #10b981;background:#effaf4;color:#155c45;padding:16px;margin:10px 0;font-weight:bold;border-radius:3px}@media(max-width:650px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.contribution-grid,.meta-grid{grid-template-columns:1fr}}@media print{body{margin:0;background:#fff}.report-sheet{max-width:none;border:0;padding:0}.masthead{margin:0 0 16px;padding:16px 18px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.summary div,.employee-card,.identifiers,.contribution-block,.review-detail,.audit-note,.readiness,.scope-note,.empty-state,.source-item{print-color-adjust:exact;-webkit-print-color-adjust:exact}.employee-card{margin:13px 0 16px;padding:15px 16px}.employee-card+ .employee-card{break-before:auto}.contribution-block,.identifiers,.review-detail,.audit-note{break-inside:avoid}}
       </style></head><body><main class="report-sheet">
       <header class="masthead"><div class="brand"><span class="brand-mark">A</span><div>AUDITLY<small>PAYROLL CONTRIBUTION AUDIT</small></div></div><div class="report-kicker">${escapeHtml(reportDraft.report.categoryLabel)} REPORT</div><h1>${escapeHtml(reportDraft.title)}</h1><div class="meta-grid"><div><span>Company / client</span>${escapeHtml(reportDraft.organizationName || 'Organization not set')}</div><div><span>Audit period</span>${escapeHtml(periodLabel)}</div><div><span>Report date</span>${escapeHtml(reportDraft.reportDate)}</div><div><span>Prepared / reviewed</span>${escapeHtml([reportDraft.preparedBy, reportDraft.reviewedBy].filter(Boolean).join(' / ') || 'Not specified')}</div></div></header>
@@ -428,55 +424,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       amountRow(challanLabel, challanValue) +
       amountRow('Difference', difference, true) +
       '</table>';
-    const employeeCards = reportDraft.includeEmployeeDetails ? reportRecords.map((record) => {
-      const eeDiff = formatDiffINR(record.excelEE, record.epfEE);
-      const ipDiff = formatDiffINR(record.excelIP, record.esicIP);
-      const reviewText = reportCandidates
-        .filter((candidate) => candidate.employeeRecordId === record.id)
-        .map((candidate) => candidate.pdfSource + ': ' + candidate.decision)
-        .join('; ') || 'No manual review decision';
-      const auditNote = record.flagReason && record.sourceNotes && record.flagReason !== record.sourceNotes
-        ? record.flagReason + ' ' + record.sourceNotes
-        : record.flagReason || record.sourceNotes || 'No audit notes';
-      const statusFill = record.status === 'Mismatch' ? '#fff0f0' : '#fff6df';
-      const statusColor = record.status === 'Mismatch' ? '#aa2430' : '#805400';
-      const epf = contributionTable(
-        'EPF employee contribution',
-        record.excelEE === null ? 'Blank' : escapeHtml(formatINR(record.excelEE)),
-        'EPF challan',
-        record.epfEE === null ? 'Missing' : escapeHtml(formatINR(record.epfEE)),
-        escapeHtml(eeDiff.text),
-        '#f5f1ff',
-        '#9a7af1'
-      );
-      const esic = contributionTable(
-        'ESIC contribution',
-        record.excelIP === null ? 'Blank' : escapeHtml(formatINR(record.excelIP)),
-        'ESIC challan',
-        record.esicIP === null ? 'Missing' : escapeHtml(formatINR(record.esicIP)),
-        escapeHtml(ipDiff.text),
-        '#eefaf6',
-        '#10b981'
-      );
-      return '<table width="100%" border="1" bordercolor="#d3c9e8" cellspacing="0" cellpadding="0" bgcolor="#fcfbff" style="width:100%;margin:0 0 14pt;border:1px solid #d3c9e8;border-left:6px solid #8b6de0;background-color:#fcfbff;page-break-inside:avoid;">' +
-        '<tr><td colspan="2" bgcolor="#f5f1ff" style="padding:12pt 13pt 9pt;border-bottom:1px solid #e9e2f5;">' +
-        '<p style="margin:0 0 3pt;color:#7b61c8;font-size:7pt;font-weight:bold;letter-spacing:1pt;">EMPLOYEE RECORD</p>' +
-        '<p style="margin:0;color:#172033;font-size:15pt;font-weight:bold;line-height:1.25;">' + escapeHtml(record.name) + '</p>' +
-        '<p style="margin:4pt 0 0;color:#596579;font-size:9pt;">' + escapeHtml(record.empCode) + ' &nbsp;|&nbsp; ' + escapeHtml(record.department) + ' &nbsp;|&nbsp; Attendance ' + record.attendanceDays + '/' + record.workingDays + ' days</p>' +
-        '</td><td width="23%" align="right" valign="top" bgcolor="#f5f1ff" style="padding:14pt 12pt 9pt;border-bottom:1px solid #e9e2f5;">' +
-        '<table border="0" cellspacing="0" cellpadding="0" align="right"><tr><td bgcolor="' + statusFill + '" style="padding:5pt 7pt;border:1px solid ' + statusColor + ';color:' + statusColor + ';font-size:8pt;font-weight:bold;">' + escapeHtml(record.status) + '</td></tr></table></td></tr>' +
-        '<tr><td colspan="3" style="padding:10pt 13pt 4pt;">' +
-        '<p style="margin:0 0 5pt;color:#6d58ad;font-size:7pt;font-weight:bold;letter-spacing:1pt;">IDENTIFIERS</p>' +
-        '<table width="100%" border="1" bordercolor="#e5e7eb" cellspacing="0" cellpadding="0" bgcolor="#f8fafc" style="border-collapse:collapse;background:#f8fafc;border:1px solid #e5e7eb;">' +
-        '<tr><td width="50%" valign="top" style="padding:7pt 8pt;"><p style="margin:0 0 2pt;color:#64748b;font-size:7pt;font-weight:bold;">UAN</p><p style="margin:0;color:#172033;font-size:9pt;">' + escapeHtml(record.uan ?? 'Unmapped') + '</p></td>' +
-        '<td width="50%" valign="top" style="padding:7pt 8pt;"><p style="margin:0 0 2pt;color:#64748b;font-size:7pt;font-weight:bold;">ESIC IP</p><p style="margin:0;color:#172033;font-size:9pt;">' + escapeHtml(record.ipNumber ?? 'Unmapped') + '</p></td></tr></table></td></tr>' +
-        '<tr><td width="50%" valign="top" style="padding:8pt 5pt 5pt 13pt;">' + epf + '</td><td width="50%" valign="top" colspan="2" style="padding:8pt 13pt 5pt 5pt;">' + esic + '</td></tr>' +
-        (reportDraft.includeReviewDecisions
-          ? '<tr><td colspan="3" style="padding:7pt 13pt 3pt;"><table width="100%" border="0" cellspacing="0" cellpadding="0"><tr><td bgcolor="#fff8e8" style="padding:8pt 9pt;border-left:4px solid #f59e0b;"><p style="margin:0 0 3pt;color:#805400;font-size:7pt;font-weight:bold;letter-spacing:1pt;">MANUAL REVIEW</p><p style="margin:0;color:#172033;font-size:9pt;">' + escapeHtml(reviewText) + '</p></td></tr></table></td></tr>'
-          : '') +
-        '<tr><td colspan="3" style="padding:6pt 13pt 12pt;"><table width="100%" border="0" cellspacing="0" cellpadding="0"><tr><td bgcolor="#f8fafc" style="padding:8pt 9pt;border:1px solid #e2e8f0;border-left:4px solid #94a3b8;"><p style="margin:0 0 3pt;color:#6d58ad;font-size:7pt;font-weight:bold;letter-spacing:1pt;">AUDIT NOTES</p><p style="margin:0;color:#334155;font-size:9pt;line-height:1.4;">' + escapeHtml(auditNote) + '</p></td></tr></table></td></tr>' +
-        '</table>';
-    }).join('') : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
     const emptyMessage = reportDraft.report.id === 'mismatch-report' && reportDraft.report.subset.length === 0
       ? 'No contribution mismatches were identified in this period.'
       : reportDraft.report.id === 'unmatched-employee' && reportDraft.report.subset.length === 0
