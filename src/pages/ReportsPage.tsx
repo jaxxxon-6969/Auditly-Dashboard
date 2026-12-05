@@ -50,6 +50,14 @@ interface ReportDraft {
   includeReviewDecisions: boolean;
   includeSources: boolean;
   includeRecommendations: boolean;
+  includeMissingUan: boolean;
+  includeUanNotInEcr: boolean;
+  includePfDiscrepancy: boolean;
+  includeEsicNotPaid: boolean;
+  includeEsicNoWork: boolean;
+  includeAboveThreshold: boolean;
+  includeMissingIdentifiers: boolean;
+  missingUanNameSelections: Record<string, string>;
   recordScope: 'open' | 'mismatch' | 'needs-review' | 'blank-ip' | 'missing';
   readyWithExceptions: boolean;
 }
@@ -80,20 +88,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [draft, setDraft] = useState<ReportDraft | null>(null);
 
   const reports = useMemo<ReportDefinition[]>(() => {
-    const epfIssues = records.filter(
-      (r) => r.epfEE === null || r.excelEE === null || r.excelEE !== r.epfEE
-    );
-    const esicIssues = records.filter(
-      (r) => r.esicIP === null || r.excelIP === null || r.excelIP !== r.esicIP
-    );
-    const mismatches = records.filter((r) => r.status === 'Mismatch');
-    const unmatched = records.filter(
-      (r) => r.status === 'Missing Record' || r.status === 'Needs Review'
-    );
-    const blankIp = records.filter(
-      (r) => r.excelIP === null || r.status === 'Blank IP'
-    );
-
     const matchedCount = records.filter((r) => r.status === 'Matched').length;
     const totalEE = records.reduce((s, r) => s + (r.excelEE ?? 0), 0);
     const totalIP = records.reduce((s, r) => s + (r.excelIP ?? 0), 0);
@@ -101,63 +95,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return [
       {
         id: 'overall-summary',
-        title: 'Overall Audit Summary',
-        subtitle: 'Cross-document audit across Excel, EPF & ESIC.',
+        title: 'Comprehensive Audit Report',
+        subtitle: 'One report with selectable PF, ESIC, identity, and variance sections.',
         categoryLabel: 'MASTER AUDIT',
         subset: records,
         metricLabel: 'Matched',
         metricValue: `${matchedCount} / ${records.length} (${formatINR(totalEE + totalIP)})`,
         accent: 'lilac',
-      },
-      {
-        id: 'epf-verification',
-        title: 'EPF Verification Report',
-        subtitle: 'Member EE check against EPF ECR challan.',
-        categoryLabel: 'EPF ECR',
-        subset: records,
-        metricLabel: 'EE Flagged',
-        metricValue: `${epfIssues.length} flagged`,
-        accent: 'emerald',
-      },
-      {
-        id: 'esic-verification',
-        title: 'ESIC Verification Report',
-        subtitle: 'Member IP check against ESIC contribution PDF.',
-        categoryLabel: 'ESIC IP',
-        subset: records,
-        metricLabel: 'IP Flagged',
-        metricValue: `${esicIssues.length} flagged`,
-        accent: 'emerald',
-      },
-      {
-        id: 'mismatch-report',
-        title: 'Mismatch Report',
-        subtitle: 'Non-zero rupee differences vs statutory PDFs.',
-        categoryLabel: 'VARIANCES',
-        subset: mismatches,
-        metricLabel: 'Mismatches',
-        metricValue: `${mismatches.length} employees`,
-        accent: 'coral',
-      },
-      {
-        id: 'unmatched-employee',
-        title: 'Unmatched Employees',
-        subtitle: 'Missing PDF records or uncertain identity queue.',
-        categoryLabel: 'IDENTITY',
-        subset: unmatched,
-        metricLabel: 'Unmatched',
-        metricValue: `${unmatched.length} employees`,
-        accent: 'amber',
-      },
-      {
-        id: 'blank-ip-report',
-        title: 'Blank IP Report',
-        subtitle: 'Blank Excel IP cells (never treated as ₹0).',
-        categoryLabel: 'DATA HYGIENE',
-        subset: blankIp,
-        metricLabel: 'Blank Cells',
-        metricValue: `${blankIp.length} records`,
-        accent: 'amber',
       },
     ];
   }, [records]);
@@ -188,6 +132,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       includeReviewDecisions: settings.reportIncludeReviewDecisions,
       includeSources: settings.reportIncludeSources,
       includeRecommendations: settings.reportIncludeRecommendations,
+      includeMissingUan: true,
+      includeUanNotInEcr: true,
+      includePfDiscrepancy: true,
+      includeEsicNotPaid: true,
+      includeEsicNoWork: true,
+      includeAboveThreshold: true,
+      includeMissingIdentifiers: true,
+      missingUanNameSelections: {},
       recordScope: 'open',
       readyWithExceptions: false,
     });
@@ -206,6 +158,31 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return exactStatus
       ? openRecords.filter((record) => record.status === exactStatus)
       : openRecords;
+  };
+
+  const buildRequirementSections = (reportDraft: ReportDraft, reportRecords: EmployeeAuditRecord[]) => {
+    const sectionRecords = reportRecords;
+    const threshold = settings.differenceThreshold;
+    const pfVariance = (r: EmployeeAuditRecord) => r.excelEE !== null && r.epfEE !== null && Math.abs(r.excelEE - r.epfEE) > threshold;
+    const esicVariance = (r: EmployeeAuditRecord) => r.excelIP !== null && r.esicIP !== null && Math.abs(r.excelIP - r.esicIP) > threshold;
+    const table = (title: string, rows: EmployeeAuditRecord[], cells: (r: EmployeeAuditRecord, i: number) => string, headings = 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC amount') =>
+      `<section class="requirement-section"><h2>${escapeHtml(title)}</h2>${rows.length ? `<table class="audit-table"><thead><tr>${headings.split('|').map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr>${cells(r, i)}</tr>`).join('')}</tbody></table>` : '<p class="empty-state">No employees in this section.</p>'}</section>`;
+    const td = (value: unknown) => `<td>${escapeHtml(String(value ?? '—'))}</td>`;
+    const parts: string[] = [];
+    if (reportDraft.includeMissingUan) parts.push(table('Employees with UAN unavailable', sectionRecords.filter((r) => !r.uan), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}${td(`${reportDraft.missingUanNameSelections[r.id] || 'Select employee name in the report editor'} · ☐ Verified`)}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC amount|Selected employee / verification'));
+    if (reportDraft.includeUanNotInEcr) parts.push(table('UAN available but not found in PF ECR', sectionRecords.filter((r) => Boolean(r.uan) && r.epfEE === null), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td('Not found in ECR')}`, 'Employee code|Employee name|UAN|ESIC number|Excel PF EE|PF ECR'));
+    if (reportDraft.includePfDiscrepancy) parts.push(table('Salary statement and PF ECR discrepancy', sectionRecords.filter(pfVariance), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.epfEE === null ? '—' : formatINR(r.epfEE))}`, 'Employee code|Employee name|UAN|ESIC number|Excel PF EE|PF ECR EE'));
+    if (reportDraft.includeEsicNotPaid) parts.push(table('ESIC deducted but not paid', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && (r.esicIP === null || r.esicIP === 0)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC deducted'));
+    if (reportDraft.includeEsicNoWork) parts.push(table('ESIC deducted but challan status is No Work', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && /no\s*work/i.test(r.esicReason ?? '')), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|ESIC number|PF amount|ESIC deducted'));
+    if (reportDraft.includeAboveThreshold) parts.push(table(`PF / ESIC differences above ₹${threshold}`, sectionRecords.filter((r) => pfVariance(r) || esicVariance(r)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(formatDiffINR(r.excelEE, r.epfEE).text)}${td(formatDiffINR(r.excelIP, r.esicIP).text)}`, 'Employee code|Employee name|UAN|ESIC number|PF difference|ESIC difference'));
+    if (reportDraft.includeMissingIdentifiers) {
+      const optionalRows = sectionRecords;
+      const hasPfNumber = optionalRows.some((r) => r.pfNumber);
+      const hasLocation = optionalRows.some((r) => r.location);
+      const headings = ['Sr. No.','Emp code','UAN','ESIC number',...(hasPfNumber ? ['PF number'] : []),'Name','PF','ESIC','Contractor',...(hasLocation ? ['Location'] : [])];
+      parts.push(table('PF / ESIC identifiers unavailable', optionalRows.filter((r) => !r.uan || !r.ipNumber), (r, i) => [td(i + 1),td(r.empCode),td(r.uan),td(r.ipNumber),...(hasPfNumber ? [td(r.pfNumber)] : []),td(r.name),td(r.excelEE === null ? '—' : formatINR(r.excelEE)),td(r.excelIP === null ? '—' : formatINR(r.excelIP)),td(r.contractorName),...(hasLocation ? [td(r.location)] : [])].join(''), headings.join('|')));
+    }
+    return parts.join('');
   };
 
   const draftRecords = draft ? getDraftRecords(draft) : [];
@@ -246,10 +223,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       current.push(`${candidate.pdfSource}: ${candidate.decision}`);
       reviewByEmployee.set(candidate.employeeRecordId, current);
     });
+    const optionalRows = reportRecords as Array<EmployeeAuditRecord & { pfNumber?: string | null; location?: string | null }>;
+    const hasPfNumber = optionalRows.some((r) => Boolean(r.pfNumber));
+    const hasLocation = optionalRows.some((r) => Boolean(r.location));
     const headers = [
       'Employee Code', 'Employee Name', 'Department', 'UAN', 'ESIC IP',
+      ...(hasPfNumber ? ['PF Number'] : []), ...(hasLocation ? ['Location'] : []),
       'Attendance', 'Excel EE', 'EPF EE', 'EE Difference', 'Excel IP', 'ESIC IP Amount',
-      'IP Difference', 'Verification Status',
+      'IP Difference', 'Verification Status', 'Included report sections',
       ...(reportDraft.includeReviewDecisions ? ['Manual Review'] : []), 'Audit Notes',
     ];
     const rows = reportDraft.includeEmployeeDetails ? reportRecords.map((record) => {
@@ -261,6 +242,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         record.department,
         record.uan ?? 'UNMAPPED',
         record.ipNumber ?? 'UNMAPPED',
+        ...(hasPfNumber ? [record.pfNumber ?? ''] : []), ...(hasLocation ? [record.location ?? ''] : []),
         `${record.attendanceDays}/${record.workingDays}`,
         record.excelEE === null ? 'BLANK' : record.excelEE,
         record.epfEE === null ? 'MISSING' : record.epfEE,
@@ -270,12 +252,22 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         ipDiff.text,
         record.status,
       ];
-      if (reportDraft.includeReviewDecisions) {
-        row.push((reviewByEmployee.get(record.id) ?? []).join('; ') || '-');
-      }
       const auditNote = record.flagReason && record.sourceNotes && record.flagReason !== record.sourceNotes
         ? `${record.flagReason} ${record.sourceNotes}`
         : record.flagReason || record.sourceNotes || '-';
+      const sectionTags = [
+        reportDraft.includeMissingUan && !record.uan ? 'UAN unavailable' : '',
+        reportDraft.includeUanNotInEcr && Boolean(record.uan) && record.epfEE === null ? 'UAN not found in PF ECR' : '',
+        reportDraft.includePfDiscrepancy && record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.differenceThreshold ? 'PF discrepancy' : '',
+        reportDraft.includeEsicNotPaid && (record.excelIP ?? 0) > 0 && (record.esicIP === null || record.esicIP === 0) ? 'ESIC deducted not paid' : '',
+        reportDraft.includeEsicNoWork && (record.excelIP ?? 0) > 0 && /no\s*work/i.test(record.esicReason ?? '') ? 'ESIC No Work' : '',
+        reportDraft.includeAboveThreshold && ((record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.differenceThreshold) || (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > settings.differenceThreshold)) ? 'Above threshold' : '',
+        reportDraft.includeMissingIdentifiers && (!record.uan || !record.ipNumber) ? 'Missing identifiers' : '',
+      ].filter(Boolean).join('; ');
+      row.push(sectionTags || '-');
+      if (reportDraft.includeReviewDecisions) {
+        row.push((reviewByEmployee.get(record.id) ?? []).join('; ') || '-');
+      }
       row.push(auditNote);
       return row;
     }) : [];
@@ -288,6 +280,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       ['Period', periodLabel].map(csvCell).join(','),
       ['Report date', reportDraft.reportDate].map(csvCell).join(','),
       ['Report status', readinessLabel].map(csvCell).join(','),
+      ['Included sections', [reportDraft.includeMissingUan && 'UAN unavailable', reportDraft.includeUanNotInEcr && 'UAN not in PF ECR', reportDraft.includePfDiscrepancy && 'PF discrepancy', reportDraft.includeEsicNotPaid && 'ESIC deducted not paid', reportDraft.includeEsicNoWork && 'ESIC No Work', reportDraft.includeAboveThreshold && 'Above threshold', reportDraft.includeMissingIdentifiers && 'Missing identifiers'].filter(Boolean).join('; ')].map(csvCell).join(','),
       ...(reportDraft.includeOverview ? [['Executive overview', reportDraft.overview].map(csvCell).join(',')] : []),
       ...(reportDraft.includeSummary ? [['Records included', reportRecords.length].map(csvCell).join(',')] : []),
       ...(reportDraft.includeSummary ? [['Key observations / risk analysis', reportDraft.observations].map(csvCell).join(',')] : []),
@@ -370,6 +363,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(reportDraft.title)}</title>
       <style>
+      .requirement-section{margin:18px 0;break-inside:auto}.requirement-section h2{font-size:14px;border-bottom:2px solid #1e293b;padding-bottom:6px}.audit-table{width:100%;border-collapse:collapse;font-size:9px;margin:8px 0 16px}.audit-table th{background:#f3efff;text-align:left}.audit-table th,.audit-table td{border:1px solid #cbd5e1;padding:6px;vertical-align:top}.audit-table tr:nth-child(even){background:#faf8ff}
         @page{size:${reportDraft.pageSize} portrait;margin:13mm}*{box-sizing:border-box}body{font:10.5pt Arial,sans-serif;color:#172033;margin:22px;line-height:1.5;background:#f5f3f8}.report-sheet{max-width:980px;margin:0 auto;background:#fff;padding:22px;border:1px solid #d8d2e4}.masthead{background:#172033;color:#fff;padding:20px 22px;margin:-22px -22px 18px;border-bottom:5px solid #9a7af1}.brand{display:flex;align-items:center;gap:9px;color:#e8defe;font-size:9pt;font-weight:bold;letter-spacing:.08em}.brand-mark{display:grid;place-items:center;width:27px;height:27px;background:#9a7af1;color:#fff;border:2px solid #fff;font-weight:bold}.brand small{display:block;margin-top:3px;color:#c7d2e2;font-size:6.5pt;letter-spacing:.12em}.report-kicker{margin-top:17px;color:#c4b5fd;font-size:8pt;font-weight:bold;letter-spacing:.12em}.masthead h1{font-size:23pt;line-height:1.2;margin:5px 0 14px;color:#fff}.meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;color:#e2e8f0;font-size:9pt}.meta-grid span{display:block;color:#b7c2d3;font-size:7pt;font-weight:bold;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px}.scope-note{display:inline-block;border:1px solid #c4b5fd;background:#f3efff;color:#5b36a7;border-radius:3px;padding:5px 9px;margin:0 0 10px;font-size:8pt;font-weight:bold}.readiness{border:1px solid #8b6de0;border-left:5px solid #8b6de0;background:#f3efff;padding:9px 12px;margin:0 0 17px;font-weight:bold;color:#41277c}.readiness-warning{border-color:#f59e0b;border-left-color:#f59e0b;background:#fff7e6;color:#713f12}h2{font-size:14pt;margin:20px 0 9px;padding:0 0 6px;border-bottom:2px solid #e8e2f2;color:#24304a}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}.summary div{border:1px solid #ddd5eb;border-top:4px solid #9a7af1;border-radius:3px;padding:10px 11px;background:#faf8ff}.summary div:nth-child(2){border-top-color:#10b981;background:#f2fbf7}.summary div:nth-child(3){border-top-color:#f43f5e;background:#fff5f6}.summary div:nth-child(4){border-top-color:#f59e0b;background:#fff9ed}.summary b{display:block;font-size:8pt;color:#64748b;text-transform:uppercase;letter-spacing:.05em}.summary strong{display:block;font-size:16pt;margin-top:3px}.source-item{border-left:4px solid #10b981;background:#f2fbf7;padding:9px 12px;margin:8px 0;font-size:9pt}p{line-height:1.55;margin:9px 0}.section-caption{margin:-3px 0 11px;color:#64748b;font-size:9pt}.employee-card{border:1px solid #d3c9e8;border-left:6px solid #8b6de0;background:#fcfbff;padding:17px 18px;margin:15px 0 18px;break-inside:avoid;page-break-inside:avoid}.employee-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;border-bottom:2px solid #e9e2f5;padding-bottom:12px;margin-bottom:12px}.employee-head h3{font-size:15pt;line-height:1.3;margin:3px 0 4px;overflow-wrap:anywhere}.record-label{font-size:7pt;color:#7b61c8;font-weight:bold;letter-spacing:.12em}.employee-sub{font-size:9pt;color:#596579}.employee-sub span{color:#a78bfa;padding:0 3px}.status{font-size:8pt;font-weight:bold;border:1px solid #cbd5e1;border-radius:3px;padding:5px 8px;white-space:nowrap;background:#fff}.status-matched{background:#e7f7ee;color:#11613c}.status-mismatch{background:#fff0f0;color:#aa2430}.status-review{background:#fff6df;color:#805400}.identifiers{margin:0 0 12px;padding:10px 12px;border:1px solid #e5e7eb;border-radius:3px;background:#f8fafc;font-size:8pt;color:#475569}.identifiers>strong,.review-detail>strong,.audit-note>strong{font-size:7pt;color:#6d58ad;letter-spacing:.08em}.identifier-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px;font-size:9pt;color:#172033;overflow-wrap:anywhere}.identifier-values small{display:block;color:#64748b;font-size:7pt;font-weight:bold;margin-bottom:2px}.contribution-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}.contribution-block{font-size:9pt;padding:11px 12px;background:#f5f1ff;border:1px solid #d9cff0;border-top:3px solid #9a7af1;border-radius:3px}.contribution-block.esic{background:#eefaf6;border-color:#cbe9dd;border-top-color:#10b981}.contribution-block>strong{display:block;margin-bottom:7px;color:#33245c;font-size:9pt}.contribution-block.esic>strong{color:#155c45}.amount-line{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid rgba(100,116,139,.16);font-size:8.5pt}.amount-line span{color:#64748b}.amount-line b{text-align:right;overflow-wrap:anywhere}.amount-line.difference{font-weight:bold}.review-detail{font-size:9pt;margin:12px 0;padding:10px 12px;background:#fff8e8;border-left:4px solid #f59e0b}.audit-note{font-size:9pt;margin:12px 0 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #94a3b8;overflow-wrap:anywhere}.empty-state{border:1px solid #a7d8c3;border-left:5px solid #10b981;background:#effaf4;color:#155c45;padding:16px;margin:10px 0;font-weight:bold;border-radius:3px}@media(max-width:650px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.contribution-grid,.meta-grid{grid-template-columns:1fr}}@media print{body{margin:0;background:#fff}.report-sheet{max-width:none;border:0;padding:0}.masthead{margin:0 0 16px;padding:16px 18px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.summary div,.employee-card,.identifiers,.contribution-block,.review-detail,.audit-note,.readiness,.scope-note,.empty-state,.source-item{print-color-adjust:exact;-webkit-print-color-adjust:exact}.employee-card{margin:13px 0 16px;padding:15px 16px}.employee-card+ .employee-card{break-before:auto}.contribution-block,.identifiers,.review-detail,.audit-note{break-inside:avoid}}
       </style></head><body><main class="report-sheet">
       <header class="masthead"><div class="brand"><span class="brand-mark">A</span><div>AUDITLY<small>PAYROLL CONTRIBUTION AUDIT</small></div></div><div class="report-kicker">${escapeHtml(reportDraft.report.categoryLabel)} REPORT</div><h1>${escapeHtml(reportDraft.title)}</h1><div class="meta-grid"><div><span>Company / client</span>${escapeHtml(reportDraft.organizationName || 'Organization not set')}</div><div><span>Audit period</span>${escapeHtml(periodLabel)}</div><div><span>Report date</span>${escapeHtml(reportDraft.reportDate)}</div><div><span>Prepared / reviewed</span>${escapeHtml([reportDraft.preparedBy, reportDraft.reviewedBy].filter(Boolean).join(' / ') || 'Not specified')}</div></div></header>
@@ -382,6 +376,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       </div><h2>Key Observations &amp; Risk Analysis</h2><p>${paragraphize(reportDraft.observations)}</p>${reportDraft.includeReviewDecisions ? `<p><strong>Manual review decisions:</strong> ${reportCandidates.filter((candidate) => candidate.decision === 'Approved').length} approved &middot; ${reportCandidates.filter((candidate) => candidate.decision === 'Rejected').length} rejected &middot; ${pendingCount} pending</p>` : ''}` : ''}
       ${reportDraft.includeSources ? `<h2>Source Documents</h2>${sourceDocuments.length ? sourceDocuments.map(({ label, doc }) => `<div class="source-item"><strong>${escapeHtml(label)}:</strong> ${escapeHtml(doc.fileName)} &middot; ${doc.recordCount} records &middot; Uploaded ${escapeHtml(doc.uploadedAt)}${doc.isDemoSample ? ' &middot; Demo sample' : ''}</div>`).join('') : '<div class="empty-state">No source files are recorded for this period.</div>'}` : ''}
       ${reportDraft.includeRecommendations ? `<h2>Recommended Remediation</h2><p>${paragraphize(reportDraft.recommendations)}</p>` : ''}
+      ${buildRequirementSections(reportDraft, reportRecords)}
       ${reportDraft.includeEmployeeDetails ? `<h2>Open Employee Issues</h2><p class="section-caption">${reportRecords.length} employee ${reportRecords.length === 1 ? 'record' : 'records'} in this section. Matched employees are omitted.</p>${employeeCards || `<div class="empty-state">${escapeHtml(emptyMessage)}</div>`}` : ''}
       </main></body></html>`;
   };
@@ -390,6 +385,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   // same Auditly hierarchy and colors as the report preview.
   const buildWordHtml = (reportDraft: ReportDraft) => {
     const reportRecords = getDraftRecords(reportDraft);
+    const requirementSections = buildRequirementSections(reportDraft, reportRecords);
     const reportCandidates = candidates.filter((candidate) =>
       reportRecords.some((record) => record.id === candidate.employeeRecordId)
     );
@@ -537,6 +533,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       (reportDraft.includeRecommendations
         ? '<h2 style="margin:18pt 0 7pt;color:#24304a;font-size:14pt;border-bottom:2px solid #e8e2f2;padding-bottom:5pt;">Recommended Remediation</h2><p style="margin:0 0 10pt;color:#334155;font-size:10pt;line-height:1.45;">' + paragraphize(reportDraft.recommendations) + '</p>'
         : '') +
+      requirementSections +
       (reportDraft.includeEmployeeDetails
         ? '<h2 style="margin:18pt 0 4pt;color:#24304a;font-size:14pt;border-bottom:2px solid #e8e2f2;padding-bottom:5pt;">Open Employee Issues</h2><p style="margin:0 0 10pt;color:#64748b;font-size:9pt;">' + reportRecords.length + ' employee ' + (reportRecords.length === 1 ? 'record' : 'records') + ' in this section. Matched employees are omitted.</p>' +
           (employeeCards || '<table width="100%" border="0" cellspacing="0" cellpadding="0"><tr><td bgcolor="#effaf4" style="padding:12pt;border:1px solid #a7d8c3;border-left:5px solid #10b981;color:#155c45;font-size:10pt;font-weight:bold;">' + escapeHtml(emptyMessage) + '</td></tr></table>')
@@ -598,8 +595,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       </div>
 
       {/* 3x2 Report Grid */}
-      <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden audit-scroll">
-        <div className="h-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 gap-2.5 pb-1">
+      <div className="flex-1 min-h-0 overflow-y-auto audit-scroll">
+        <div className="grid grid-cols-1 gap-2.5 pb-1">
           {reports.map((rep) => {
             const badgeBg =
               rep.accent === 'coral'
@@ -710,12 +707,36 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     ['includeReviewDecisions', 'Manual review decisions'],
                     ['includeSources', 'Source files'],
                     ['includeRecommendations', 'Recommendations'],
+                    ['includeMissingUan', 'Employees with UAN unavailable + name verification'],
+                    ['includeUanNotInEcr', 'UAN available but not found in PF ECR'],
+                    ['includePfDiscrepancy', 'Salary statement and PF ECR discrepancy'],
+                    ['includeEsicNotPaid', 'ESIC deducted but not paid (show ESIC number)'],
+                    ['includeEsicNoWork', 'ESIC deducted but challan says No Work'],
+                    ['includeAboveThreshold', 'PF / ESIC differences above threshold'],
+                    ['includeMissingIdentifiers', 'Missing UAN / ESIC number table'],
                   ] as const).map(([key, label]) => (
                     <label key={key} className="flex items-center justify-between gap-2 py-1 text-[11px] font-medium text-[#334155] cursor-pointer">
                       <span>{label}</span><input type="checkbox" checked={draft[key]} onChange={() => setDraft({ ...draft, [key]: !draft[key] })} className="w-3.5 h-3.5 accent-[#9A7AF1] cursor-pointer" />
                     </label>
                   ))}
                 </fieldset>
+                {draft.includeMissingUan && records.some((record) => !record.uan) && (
+                  <fieldset className="p-2.5 border border-[#E2DCD5] rounded-[4px] bg-white">
+                    <legend className="px-1 text-xs font-bold text-[#0F172A]">Verify names for missing UAN records</legend>
+                    <p className="mb-2 text-[10px] text-[#64748B]">Choose the employee name to show in the exported report for each record without a UAN.</p>
+                    <div className="space-y-2">
+                      {records.filter((record) => !record.uan).map((record) => (
+                        <label key={record.id} className="block text-[10px] font-semibold text-[#334155]">
+                          {record.empCode} · {record.name}
+                          <select value={draft.missingUanNameSelections[record.id] ?? ''} onChange={(event) => setDraft({ ...draft, missingUanNameSelections: { ...draft.missingUanNameSelections, [record.id]: event.target.value } })} className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px]">
+                            <option value="">Use current employee name</option>
+                            {[...new Set(records.map((item) => item.name).filter(Boolean))].map((name) => <option key={name} value={name}>{name}</option>)}
+                          </select>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
                 {([
                   ['overview', 'Executive summary', 3],
                   ['observations', 'Key observations / risk analysis', 4],

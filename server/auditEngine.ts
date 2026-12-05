@@ -22,6 +22,8 @@ export interface ExcelEmployeeRow {
   empCode: string;
   name: string;
   department: string;
+  pfNumber: string | null;
+  location: string | null;
   uan: string | null;
   ipNumber: string | null;
   attendanceDays: number;
@@ -660,6 +662,8 @@ export function parseAttendanceExcel(
   let deptCol = findCol([/\b(department|dept|division|designation|unit|branch)\b/]);
 
   let uanCol = findCol([/\buan\b/, /universal\s*account/]);
+  const pfNumberCol = findCol([/\b(pf|epf)\s*(member\s*)?(number|no\.?|account|id)\b/, /\bmember\s*id\b/], [/contrib|amount|share|deduction|12\s*%/]);
+  const locationCol = findCol([/\b(location|work\s*site|worksite|site\s*location)\b/]);
 
   let ipNumberCol = findCol(
     [/\b(ip\s*no|ip\s*number|ip\s*code|ip\s*id|esic\s*no|esic\s*number|esi\s*no|esi\s*number|insurance\s*no|esic\s*id)\b/],
@@ -814,6 +818,8 @@ export function parseAttendanceExcel(
       deptCol !== -1 && cleanText(row[deptCol]) ? cleanText(row[deptCol]) : 'General';
     const uan = uanCol !== -1 ? normalizeIdDigits(row[uanCol], 12) : null;
     const ipNumber = ipNumberCol !== -1 ? normalizeIdDigits(row[ipNumberCol], 10) : null;
+    const pfNumber = pfNumberCol !== -1 ? cleanText(row[pfNumberCol]) || null : null;
+    const location = locationCol !== -1 ? cleanText(row[locationCol]) || null : null;
 
     let attVal = attCol !== -1 ? parseNullableNumber(row[attCol]) : null;
     let workVal = workingDaysCol !== -1 ? parseNullableNumber(row[workingDaysCol]) : null;
@@ -839,6 +845,8 @@ export function parseAttendanceExcel(
       empCode,
       name: rawName,
       department,
+      pfNumber,
+      location,
       uan,
       ipNumber,
       attendanceDays,
@@ -1821,6 +1829,8 @@ export function reconcileAuditData(params: {
       name: ex.name,
       department: ex.department,
       contractorName: ex.worksheetName ?? null,
+      pfNumber: ex.pfNumber,
+      location: ex.location,
       uan: ex.uan ?? epfMatch?.uan ?? null,
       ipNumber: ex.ipNumber ?? esicMatch?.ipNumber ?? null,
       attendanceDays: ex.attendanceDays,

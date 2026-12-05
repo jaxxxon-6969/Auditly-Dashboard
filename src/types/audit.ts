@@ -29,6 +29,8 @@ export interface EmployeeAuditRecord {
   name: string;
   department: string;
   contractorName?: string | null;
+  pfNumber?: string | null;
+  location?: string | null;
   uan: string | null;
   ipNumber: string | null;
   attendanceDays: number;
