@@ -22,6 +22,7 @@ import {
 import {
   EmployeeAuditRecord,
   NavRoute,
+  UploadedDocState,
   VerificationStatus,
 } from '../types/audit';
 import { StatusTag } from '../components/StatusTag';
@@ -29,6 +30,7 @@ import { formatDiffINR, formatINR } from '../utils/formatters';
 
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
+  uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
   currentMonthLabel: string;
   pfDifferenceThreshold: number;
   ipDifferenceThreshold: number;
@@ -42,6 +44,7 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
+  uploadedDocs,
   currentMonthLabel,
   pfDifferenceThreshold,
   ipDifferenceThreshold,
@@ -58,9 +61,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     const total = records.length;
     const matched = records.filter((r) => r.status === 'Matched').length;
     const mismatches = records.filter((r) => r.status === 'Mismatch').length;
-    const needsReview = records.filter(
-      (r) => r.status === 'Needs Review' || r.status === 'Blank IP'
-    ).length;
+    const needsReviewOnly = records.filter((r) => r.status === 'Needs Review').length;
+    const blankIp = records.filter((r) => r.status === 'Blank IP').length;
+    const needsReview = needsReviewOnly + blankIp;
     const missingValues = records.filter((r) => r.status === 'Missing Record').length;
 
     const excelEETotal = records.reduce((acc, r) => acc + (r.excelEE ?? 0), 0);
@@ -82,6 +85,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       matched,
       mismatches,
       needsReview,
+      needsReviewOnly,
+      blankIp,
       missingValues,
       excelEETotal,
       epfEETotal,
@@ -92,6 +97,54 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       progressPct,
     };
   }, [records]);
+
+  const amountAtRisk = useMemo(() => {
+    const summarize = (kind: 'pf' | 'ip', threshold: number) => records.reduce(
+      (summary, record) => {
+        const excelAmount = kind === 'pf' ? record.excelEE : record.excelIP;
+        const pdfAmount = kind === 'pf' ? record.epfEE : record.esicIP;
+        if (excelAmount === null || pdfAmount === null) return summary;
+
+        const difference = Math.abs(excelAmount - pdfAmount);
+        if (difference > threshold) {
+          summary.count += 1;
+          summary.amount += difference;
+        }
+        return summary;
+      },
+      { count: 0, amount: 0 }
+    );
+
+    return {
+      pf: summarize('pf', pfDifferenceThreshold),
+      ip: summarize('ip', ipDifferenceThreshold),
+    };
+  }, [records, pfDifferenceThreshold, ipDifferenceThreshold]);
+
+  const sourceRows: Array<{
+    key: 'excel' | 'epf' | 'esic';
+    label: string;
+    doc: UploadedDocState | null;
+  }> = [
+    { key: 'excel', label: 'Excel file', doc: uploadedDocs.excel },
+    { key: 'epf', label: 'PF PDF', doc: uploadedDocs.epf },
+    { key: 'esic', label: 'IP PDF', doc: uploadedDocs.esic },
+  ];
+  const loadedSourceRows = sourceRows.filter(({ doc }) => doc?.status === 'Loaded');
+  const presentSourceRows = sourceRows.filter(({ doc }) => Boolean(doc));
+  const sourcePeriods = loadedSourceRows
+    .map(({ doc }) => doc?.periodLabel?.trim())
+    .filter((period): period is string => Boolean(period));
+  const sourcePeriodsDiffer = new Set(sourcePeriods.map((period) => period.toLocaleLowerCase())).size > 1;
+  const sourcePeriodSummary = loadedSourceRows.length === 0
+    ? presentSourceRows.length === 0 ? 'No source files uploaded' : 'Uploaded files are still processing'
+    : sourcePeriodsDiffer
+      ? 'Source periods differ — review uploads'
+      : loadedSourceRows.length === sourceRows.length && sourcePeriods.length === sourceRows.length
+        ? `All source periods match · ${sourcePeriods[0]}`
+        : sourcePeriods.length === loadedSourceRows.length
+          ? `${loadedSourceRows.length}/3 files ready · period ${sourcePeriods[0]}`
+          : `${loadedSourceRows.length}/3 files ready · period not detected on every file`;
 
   const chartData = useMemo(
     () => [
@@ -111,7 +164,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   }, [records, snapshotTab]);
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2 overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col gap-2 overflow-y-auto lg:overflow-hidden">
       {/* Single-line Sub-bar */}
       <div className="shrink-0 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-[11px] min-w-0">
@@ -419,8 +472,183 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </section>
       </div>
 
+      {/* Quick actions, uploaded source health, and above-threshold exposure */}
+      <div className="shrink-0 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
+              To Do
+            </h2>
+            <span className="text-[9px] font-mono text-[#64748B]">
+              {stats.total ? `${stats.needsReview + stats.missingValues} open items` : 'Awaiting audit'}
+            </span>
+          </div>
+          <div className="grid gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectVerificationFilter('Needs Review');
+                onNavigate('verification');
+              }}
+              className="w-full min-w-0 flex items-center gap-2 px-2 py-1.5 text-left bg-[#FBF7F4] border-2 border-[#1E293B] rounded-[3px] hover:bg-[#FFF4DE] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9A7AF1]"
+              aria-label={`Open records needing review, ${stats.needsReviewOnly} records`}
+            >
+              <span className="text-[10px] font-semibold text-[#0F172A] flex-1">Needs review</span>
+              <span className="min-w-6 px-1 text-center font-mono text-[11px] font-bold text-[#B45309] bg-[#FEF3C7] border border-[#F59E0B] rounded-[2px] tabular-nums">
+                {stats.total ? stats.needsReviewOnly : '—'}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#64748B]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectVerificationFilter('Blank IP');
+                onNavigate('verification');
+              }}
+              className="w-full min-w-0 flex items-center gap-2 px-2 py-1.5 text-left bg-[#FBF7F4] border-2 border-[#1E293B] rounded-[3px] hover:bg-[#ECE6FD] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9A7AF1]"
+              aria-label={`Open blank IP records, ${stats.blankIp} records`}
+            >
+              <span className="text-[10px] font-semibold text-[#0F172A] flex-1">Blank IP</span>
+              <span className="min-w-6 px-1 text-center font-mono text-[11px] font-bold text-[#6D4BC3] bg-[#ECE6FD] border border-[#9A7AF1] rounded-[2px] tabular-nums">
+                {stats.total ? stats.blankIp : '—'}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#64748B]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onSelectVerificationFilter('Missing Record');
+                onNavigate('verification');
+              }}
+              className="w-full min-w-0 flex items-center gap-2 px-2 py-1.5 text-left bg-[#FBF7F4] border-2 border-[#1E293B] rounded-[3px] hover:bg-[#E0F2FE] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9A7AF1]"
+              aria-label={`Open missing records, ${stats.missingValues} records missing from a challan`}
+            >
+              <span className="text-[10px] font-semibold text-[#0F172A] flex-1">Missing from challan</span>
+              <span className="min-w-6 px-1 text-center font-mono text-[11px] font-bold text-[#0369A1] bg-[#E0F2FE] border border-[#0284C7] rounded-[2px] tabular-nums">
+                {stats.total ? stats.missingValues : '—'}
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 text-[#64748B]" />
+            </button>
+          </div>
+        </section>
+
+        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#9A7AF1]" />
+              File Check
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('upload')}
+              className="text-[9px] font-bold text-[#5B3DBB] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9A7AF1]"
+            >
+              Review files
+            </button>
+          </div>
+          <div className="grid gap-0.5">
+            {sourceRows.map(({ key, label, doc }) => {
+              const hasWarnings = Boolean(doc?.warnings?.length) || Boolean(doc && doc.recordCount === 0);
+              const statusLabel = !doc
+                ? 'Missing'
+                : doc.recordCount === 0
+                  ? 'No rows found'
+                : hasWarnings
+                  ? 'Review warning'
+                  : doc.isDemoSample
+                    ? 'Demo sample'
+                    : doc.status === 'Loaded'
+                      ? 'Ready'
+                      : 'Processing';
+              const statusColor = !doc
+                ? 'text-[#F43F5E]'
+                : hasWarnings
+                  ? 'text-[#B45309]'
+                  : doc.isDemoSample
+                    ? 'text-[#6D4BC3]'
+                    : doc.status === 'Loaded'
+                      ? 'text-[#047857]'
+                      : 'text-[#B45309]';
+
+              return (
+                <div key={key} className="flex items-center justify-between gap-2 border-b border-[#E2DCD5] py-1 last:border-0">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-semibold text-[#0F172A]">{label}</div>
+                    <div className="text-[9px] text-[#64748B] truncate" title={doc?.fileName}>
+                      {doc
+                        ? `${doc.recordCount.toLocaleString('en-IN')} rows${doc.periodLabel ? ` · ${doc.periodLabel}` : ''}`
+                        : 'Upload required'}
+                    </div>
+                  </div>
+                  <span className={`shrink-0 inline-flex items-center gap-1 text-[9px] font-bold ${statusColor}`}>
+                    {doc?.status === 'Loaded' && !hasWarnings && !doc.isDemoSample
+                      ? <CheckCircle2 className="w-3 h-3" />
+                      : !doc
+                        ? <FileWarning className="w-3 h-3" />
+                        : <AlertTriangle className="w-3 h-3" />}
+                    {statusLabel}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          <div className={`mt-1.5 px-2 py-1 border rounded-[3px] text-[9px] font-semibold ${sourcePeriodsDiffer ? 'bg-[#FFF4DE] border-[#F59E0B] text-[#92400E]' : 'bg-[#ECE6FD] border-[#9A7AF1] text-[#433078]'}`}>
+            {sourcePeriodSummary}
+          </div>
+        </section>
+
+        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
+              <XOctagon className="w-3.5 h-3.5 text-[#F43F5E]" />
+              Amount at Risk
+            </h2>
+            {amountAtRisk.pf.count + amountAtRisk.ip.count > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectVerificationFilter('Mismatch');
+                  onNavigate('verification');
+                }}
+                className="text-[9px] font-bold text-[#5B3DBB] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9A7AF1]"
+              >
+                Review mismatches
+              </button>
+            )}
+          </div>
+          {stats.total === 0 ? (
+            <div className="min-h-[54px] flex items-center text-[10px] text-[#64748B]">
+              Run verification to calculate above-threshold differences.
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-1.5">
+                {([
+                  ['PF', amountAtRisk.pf],
+                  ['IP', amountAtRisk.ip],
+                ] as const).map(([label, risk]) => (
+                  <div key={label} className="flex items-center justify-between gap-2 px-2 py-1 bg-[#FBF7F4] border border-[#E2DCD5] rounded-[3px]">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-bold text-[#0F172A]">{label} difference</div>
+                      <div className="text-[9px] text-[#64748B]">{risk.count} above threshold</div>
+                    </div>
+                    <span className={`font-mono text-xs font-bold tabular-nums whitespace-nowrap ${risk.count ? 'text-[#B45309]' : 'text-[#047857]'}`}>
+                      {formatINR(risk.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1.5 text-[9px] text-[#64748B]">
+                Sum of absolute differences above PF ₹{pfDifferenceThreshold.toLocaleString('en-IN')} / IP ₹{ipDifferenceThreshold.toLocaleString('en-IN')} limits.
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+
       {/* D. Employee Verification Table (Generous scrollable space) */}
-      <section className="flex-1 min-h-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] shadow-[4px_4px_0px_#0E0E10] flex flex-col overflow-hidden">
+      <section className="flex-1 min-h-[300px] lg:min-h-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] shadow-[4px_4px_0px_#0E0E10] flex flex-col overflow-hidden">
         <div className="px-3 py-1.5 bg-[#F7F3F0] border-b-2 border-[#1E293B] flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] whitespace-nowrap">

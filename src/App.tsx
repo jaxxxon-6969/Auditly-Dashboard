@@ -886,6 +886,7 @@ export default function App() {
             {activeRoute === 'dashboard' && (
               <DashboardPage
                 records={currentRecords}
+                uploadedDocs={currentDocs}
                 currentMonthLabel={currentMonthYear}
                 pfDifferenceThreshold={settings.pfDifferenceThreshold}
                 ipDifferenceThreshold={settings.ipDifferenceThreshold}
