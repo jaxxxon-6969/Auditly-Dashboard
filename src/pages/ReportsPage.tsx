@@ -855,13 +855,13 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 </label>
               </div>
             </div>
-            <div className="overflow-x-auto">
+            <div className="max-h-[440px] overflow-auto">
               <table className="w-full min-w-[740px] border-collapse text-left">
-                <thead className="bg-white border-b border-[#1E293B]"><tr className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">
+                <thead className="sticky top-0 z-10 bg-white border-b border-[#1E293B]"><tr className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">
                   <th className="px-2.5 py-2">Employee</th><th className="px-2 py-2">Finding</th><th className="px-2 py-2">PF · Excel / PDF</th><th className="px-2 py-2">IP · Excel / PDF</th><th className="px-2 py-2">Status</th>
                 </tr></thead>
                 <tbody className="divide-y divide-[#E2DCD5] text-[10px]">
-                  {keyFindings.slice(0, 8).map(({ record, findings }) => (
+                  {keyFindings.map(({ record, findings }) => (
                     <tr key={record.id} className="hover:bg-[#F7F3F0]">
                       <td className="px-2.5 py-2"><div className="font-bold text-[#0F172A]">{record.name}</div><div className="font-mono text-[9px] text-[#64748B]">{record.empCode} · {record.department}</div></td>
                       <td className="px-2 py-2"><div className="flex max-w-[280px] flex-wrap gap-1">{findings.slice(0, 3).map((finding) => <span key={finding} className={`border px-1.5 py-0.5 text-[9px] font-semibold ${/missing|unpaid|not found|no work/i.test(finding) ? 'border-[#F59E0B] bg-[#FFF7E6] text-[#92400E]' : 'border-[#9A7AF1] bg-[#ECE6FD] text-[#5B36A7]'}`}>{finding}</span>)}</div></td>
@@ -874,7 +874,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 </tbody>
               </table>
             </div>
-            {keyFindings.length > 8 && <div className="border-t border-[#E2DCD5] px-3 py-1.5 text-right text-[9px] text-[#64748B]">Showing 8 of {keyFindings.length} findings. Use the report filters to narrow the list.</div>}
+            {keyFindings.length > 0 && <div className="border-t border-[#E2DCD5] px-3 py-1.5 text-right text-[9px] text-[#64748B]">{keyFindings.length} findings · scroll this list to view them all.</div>}
           </section>
 
           <section className="space-y-2">
