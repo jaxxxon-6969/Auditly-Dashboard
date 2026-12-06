@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileSpreadsheet,
   FileText,
@@ -7,6 +7,8 @@ import {
   Pencil,
   Printer,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Search,
   CalendarDays,
   Filter,
@@ -114,6 +116,152 @@ const parsePeriodValue = (input?: string | null) => {
 const formatPeriodValue = (value: string) => {
   const [year, month] = value.split('-').map(Number);
   return MONTHS[month - 1] ? `${MONTHS[month - 1].label} ${year}` : 'Period unavailable';
+};
+
+interface ReportFilterOption {
+  value: string;
+  label: string;
+}
+
+interface NeoFilterSelectProps {
+  label: string;
+  value: string;
+  options: ReportFilterOption[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}
+
+const NeoFilterSelect: React.FC<NeoFilterSelectProps> = ({ label, value, options, onChange, disabled = false }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const menuId = `report-filter-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const selectedOption = options.find((option) => option.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className={`relative ${open ? 'z-30' : ''}`} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-controls={menuId}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+        className="mt-1 flex min-h-[38px] w-full min-w-0 items-center justify-between gap-2 rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2.5 py-2 text-left text-[11px] font-bold text-[#0F172A] shadow-[2px_2px_0px_#0E0E10] transition-colors hover:bg-[#F1ECFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9A7AF1] disabled:cursor-not-allowed disabled:text-[#94A3B8] disabled:shadow-none"
+      >
+        <span className="truncate">{selectedOption?.label ?? 'Choose an option'}</span>
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && !disabled && (
+        <div id={menuId} role="group" aria-label={`${label} options`} className="absolute left-0 top-full z-40 mt-1.5 max-h-56 w-full min-w-[180px] overflow-y-auto rounded-[4px] border-2 border-[#1E293B] bg-white p-1 shadow-[4px_4px_0px_#0E0E10]">
+          {options.map((option) => {
+            const selected = option.value === value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => {
+                  onChange(option.value);
+                  setOpen(false);
+                }}
+                className={`flex min-h-[34px] w-full items-center justify-between gap-2 border-b border-[#E2DCD5] px-2 py-1.5 text-left text-[11px] font-semibold last:border-b-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#9A7AF1] ${selected ? 'bg-[#ECE6FD] text-[#4C288F]' : 'bg-white text-[#0F172A] hover:bg-[#F7F3F0]'}`}
+              >
+                <span className="truncate">{option.label}</span>
+                <span aria-hidden="true" className="w-4 shrink-0 text-center font-black text-[#5B36A7]">{selected ? '✓' : ''}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface NeoMonthPickerProps {
+  value: string;
+  onChange: (value: string) => void;
+}
+
+const NeoMonthPicker: React.FC<NeoMonthPickerProps> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [viewYear, setViewYear] = useState(() => {
+    const selectedYear = Number(value.split('-')[0]);
+    return selectedYear || new Date().getFullYear();
+  });
+  const [selectedYear, selectedMonth] = value ? value.split('-').map(Number) : [0, 0];
+  const currentDate = new Date();
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [open]);
+
+  const showPicker = () => {
+    setViewYear(selectedYear || currentDate.getFullYear());
+    setOpen((current) => !current);
+  };
+
+  return (
+    <div ref={rootRef} className={`relative mt-1 ${open ? 'z-30' : ''}`} onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false); }}>
+      <button
+        type="button"
+        aria-label={value ? `Payroll period ${formatPeriodValue(value)}` : 'Choose payroll period'}
+        aria-controls="reports-payroll-period-picker"
+        aria-expanded={open}
+        onClick={showPicker}
+        className="flex min-h-[46px] w-full items-center gap-2 rounded-[4px] border-2 border-[#1E293B] bg-white px-2.5 py-2 text-left text-sm font-bold text-[#0F172A] shadow-[3px_3px_0px_#0E0E10] transition-colors hover:bg-[#F1ECFF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9A7AF1]"
+      >
+        <CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0 text-[#5B36A7]" />
+        <span className="min-w-0 flex-1 truncate">{value ? formatPeriodValue(value) : 'Choose month and year'}</span>
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div id="reports-payroll-period-picker" role="group" aria-label="Choose payroll period" className="absolute left-0 top-full z-40 mt-2 w-full min-w-[260px] rounded-[4px] border-2 border-[#1E293B] bg-white p-3 shadow-[4px_4px_0px_#0E0E10]">
+          <div className="flex items-center justify-between gap-2 border-b-2 border-[#1E293B] bg-[#F7F3F0] px-2 py-1.5">
+            <button type="button" aria-label="Previous year" onClick={() => setViewYear((year) => year - 1)} className="grid h-8 w-8 place-items-center border-2 border-[#1E293B] bg-white shadow-[1px_1px_0px_#0E0E10] hover:bg-[#ECE6FD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9A7AF1]"><ChevronLeft className="h-4 w-4" /></button>
+            <span className="font-mono text-sm font-black text-[#0F172A]">{viewYear}</span>
+            <button type="button" aria-label="Next year" onClick={() => setViewYear((year) => year + 1)} className="grid h-8 w-8 place-items-center border-2 border-[#1E293B] bg-white shadow-[1px_1px_0px_#0E0E10] hover:bg-[#ECE6FD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9A7AF1]"><ChevronRight className="h-4 w-4" /></button>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-1.5">
+            {MONTHS.map((month, index) => {
+              const monthValue = `${viewYear}-${String(index + 1).padStart(2, '0')}`;
+              const selected = selectedYear === viewYear && selectedMonth === index + 1;
+              const isCurrent = currentDate.getFullYear() === viewYear && currentDate.getMonth() === index;
+              return (
+                <button
+                  key={month.label}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => {
+                    onChange(monthValue);
+                    setOpen(false);
+                  }}
+                  className={`min-h-[36px] rounded-[3px] border-2 px-1 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9A7AF1] ${selected ? 'border-[#1E293B] bg-[#9A7AF1] text-white shadow-[2px_2px_0px_#0E0E10]' : isCurrent ? 'border-[#10B981] bg-[#E6F8F0] text-[#065F46] hover:bg-[#CFF4E2]' : 'border-[#E2DCD5] bg-[#FDF9F6] text-[#334155] hover:border-[#1E293B] hover:bg-[#ECE6FD]'}`}
+                >
+                  {month.label.slice(0, 3)}
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-center text-[9px] font-medium text-[#64748B]">Choose a month for the payroll period.</p>
+        </div>
+      )}
+    </div>
+  );
 };
 
 const reportFindingLabels = (record: EmployeeAuditRecord, threshold: number) => {
@@ -765,13 +913,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             </div>
 
             <div className="bg-[#F7F3F0] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col justify-center">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-[#334155]" htmlFor="reports-audit-period">Set or confirm payroll period</label>
-              <input
-                id="reports-audit-period"
-                type="month"
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#334155]">Set or confirm payroll period</span>
+              <NeoMonthPicker
                 value={manualAuditPeriod || (periodResolution.status === 'conflict' ? '' : periodResolution.value ?? '')}
-                onChange={(event) => setManualAuditPeriod(event.target.value)}
-                className="mt-1 w-full bg-white border-2 border-[#1E293B] rounded-[4px] px-2.5 py-2 text-sm font-semibold text-[#0F172A] shadow-[2px_2px_0px_#0E0E10] focus:outline-none focus:border-[#9A7AF1]"
+                onChange={setManualAuditPeriod}
               />
               <p className="mt-1.5 text-[10px] leading-relaxed text-[#64748B]">This period is included in the report and export filename. It is separate from the report preparation date.</p>
               {manualAuditPeriod && <button type="button" onClick={() => setManualAuditPeriod('')} className="mt-2 self-start border-b border-[#5B36A7] text-[10px] font-bold text-[#5B36A7] hover:text-[#0F172A]">Use detected period</button>}
@@ -814,32 +959,18 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
               <span className="font-mono text-[9px] text-[#64748B]">Showing {filteredRecords.length} of {records.length} employees</span>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
-              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Contractor
-                <select value={contractorFilter} onChange={(event) => setContractorFilter(event.target.value)} disabled={!contractorOptions.length} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A] disabled:text-[#94A3B8]">
-                  <option value="all">All contractors</option>
-                  {!contractorOptions.length && <option disabled>No contractor data</option>}
-                  {contractorOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Department
-                <select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A]">
-                  <option value="all">All departments</option>
-                  {departmentOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Location
-                <select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)} disabled={!locationOptions.length} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A] disabled:text-[#94A3B8]">
-                  <option value="all">All locations</option>
-                  {!locationOptions.length && <option disabled>No location data</option>}
-                  {locationOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Verification status
-                <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'All' | VerificationStatus)} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A]">
-                  <option value="All">All statuses</option>
-                  {(['Matched', 'Mismatch', 'Needs Review', 'Blank IP', 'Missing Record'] as VerificationStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
-                </select>
-              </label>
+              <div className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Contractor
+                <NeoFilterSelect label="Contractor" value={contractorFilter} onChange={setContractorFilter} disabled={!contractorOptions.length} options={[{ value: 'all', label: 'All contractors' }, ...contractorOptions.map((option) => ({ value: option, label: option }))]} />
+              </div>
+              <div className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Department
+                <NeoFilterSelect label="Department" value={departmentFilter} onChange={setDepartmentFilter} options={[{ value: 'all', label: 'All departments' }, ...departmentOptions.map((option) => ({ value: option, label: option }))]} />
+              </div>
+              <div className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Location
+                <NeoFilterSelect label="Location" value={locationFilter} onChange={setLocationFilter} disabled={!locationOptions.length} options={[{ value: 'all', label: 'All locations' }, ...locationOptions.map((option) => ({ value: option, label: option }))]} />
+              </div>
+              <div className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Verification status
+                <NeoFilterSelect label="Verification status" value={statusFilter} onChange={(value) => setStatusFilter(value as 'All' | VerificationStatus)} options={[{ value: 'All', label: 'All statuses' }, ...(['Matched', 'Mismatch', 'Needs Review', 'Blank IP', 'Missing Record'] as VerificationStatus[]).map((status) => ({ value: status, label: status }))]} />
+              </div>
             </div>
             {filtersActive && <button type="button" onClick={() => { setContractorFilter('all'); setDepartmentFilter('all'); setLocationFilter('all'); setStatusFilter('All'); }} className="mt-2 border-b border-[#5B36A7] text-[10px] font-bold text-[#5B36A7] hover:text-[#0F172A]">Clear filters</button>}
           </section>
