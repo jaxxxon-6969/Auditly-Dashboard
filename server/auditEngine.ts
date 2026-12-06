@@ -318,6 +318,17 @@ function buildPayrollHeaderLabels(sheet: XLSX.WorkSheet, grid: unknown[][], head
         const merge = merges.find((range) => range.s.r === rowIndex && range.s.c <= column && range.e.c >= column);
         if (merge) value = cleanText(grid[rowIndex]?.[merge.s.c]);
       }
+      if (!value && rowIndex < headerIdx) {
+        const parentRow = grid[rowIndex] ?? [];
+        const groupStarts = parentRow.flatMap((cell, index) =>
+          /^(employee|employer)(?:\s+(?:contribution|share|amount|deduction))?$/i.test(cleanText(cell)) ? [index] : []
+        );
+        const groupStart = groupStarts.filter((index) => index < column).at(-1);
+        const nextGroupStart = groupStarts.find((index) => index > (groupStart ?? -1));
+        if (groupStart !== undefined && nextGroupStart !== undefined && column < nextGroupStart) {
+          value = cleanText(parentRow[groupStart]);
+        }
+      }
       if (!value || /^\d+$/.test(value)) continue;
       if (rowIndex !== headerIdx && !parentHeadingRx.test(value)) continue;
       if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) parts.push(value);
@@ -751,6 +762,38 @@ export function parseAttendanceExcel(
   }
   if (excelIPCol === -1 && hasEsicEmployerColumn && esicEmployeeHeadings.length === 0) {
     warnings.push('An employer ESIC column is present, but no employee ESIC/IP contribution heading was found. Employer ESIC was not used as the employee amount.');
+  }
+
+  const employeeGroupColumns = combinedHeaders.flatMap((heading, index) => {
+    if (!/\bemployee\b/.test(heading) || /\b(employer|name|code|id|uan|ip\s*(?:no|number)|attendance|days|department|location)\b/.test(heading)) return [];
+    const childHeading = cleanText(bestRows[headerIdx]?.[index]).toLowerCase().replace(/[_]+/g, ' ').trim();
+    if (childHeading && !/^(?:employee|contribution|contrib|amount|share|value|deduction|pf|epf|esic|esi|ip|pf\s*amount|esic\s*amount)$/i.test(childHeading)) return [];
+    return [index];
+  });
+  let usedPositionFallback = false;
+  if (employeeGroupColumns.length > 0) {
+    const firstEmployeePosition = employeeGroupColumns[0];
+    const secondEmployeePosition = employeeGroupColumns[1];
+    if (excelEECol === -1) {
+      const fallbackPf = firstEmployeePosition !== excelIPCol ? firstEmployeePosition : secondEmployeePosition;
+      if (fallbackPf !== undefined) {
+        excelEECol = fallbackPf;
+        usedPositionFallback = true;
+      }
+    }
+    if (excelIPCol === -1) {
+      const fallbackIp = secondEmployeePosition !== excelEECol ? secondEmployeePosition : firstEmployeePosition;
+      if (fallbackIp !== undefined && fallbackIp !== excelEECol) {
+        excelIPCol = fallbackIp;
+        usedPositionFallback = true;
+      }
+    }
+  }
+  if (usedPositionFallback) {
+    warnings.push('PF/ESIC headings were missing inside the Employee section. Employee-section column order was used as a fallback (first amount = PF, second amount = ESIC); review these values before relying on the comparison.');
+  }
+  if ((excelEECol === -1 || excelIPCol === -1) && employeeGroupColumns.length > 0 && !usedPositionFallback) {
+    warnings.push('The Employee section did not contain enough unlabelled amount columns to map missing PF/ESIC values. Unmapped amounts were left blank for review.');
   }
 
   let grossCol = findCol(
