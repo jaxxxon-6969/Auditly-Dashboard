@@ -1965,7 +1965,12 @@ export function reconcileAuditData(params: {
     const overallConf = Math.min(epfConf, esicConf);
     const sourceNotesParts = [
       `Excel ${ex.worksheetName ? `Sheet "${ex.worksheetName}" ` : ''}Row #${ex.rowIndex}`,
-      epfNote || (hasEpf ? 'Not matched in EPF ECR' : null),
+      epfNote ||
+        (hasEpf
+          ? ex.excelEE === 0
+            ? 'No PF payment due (Excel PF EE amount is ₹0).'
+            : 'Not matched in EPF ECR'
+          : null),
       esicNote ||
         (hasEsic
           ? ex.excelIP === 0
@@ -1989,7 +1994,11 @@ export function reconcileAuditData(params: {
       workingDays: ex.workingDays,
       grossWages: ex.grossWages,
       excelEE: ex.excelEE,
-      epfEE: epfMatch ? epfMatch.epfEE : null,
+      epfEE: epfMatch
+        ? epfMatch.epfEE
+        : hasEpf && ex.excelEE === 0
+          ? 0
+          : null,
       excelIP: ex.excelIP,
       esicIP: esicMatch
         ? esicMatch.esicIP
