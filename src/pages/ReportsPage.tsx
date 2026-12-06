@@ -8,18 +8,21 @@ import {
   Printer,
   ChevronDown,
   Search,
+  CalendarDays,
+  Filter,
+  History,
 } from 'lucide-react';
-import { AuditSettings, EmployeeAuditRecord, ManualMatchCandidate, UploadedDocState } from '../types/audit';
+import { AuditActivityEvent, AuditSettings, EmployeeAuditRecord, ManualMatchCandidate, UploadedDocState, VerificationStatus } from '../types/audit';
 import { formatDiffINR, formatINR } from '../utils/formatters';
 import { triggerClientFileDownload } from '../services/auditService';
 
 interface ReportsPageProps {
   records: EmployeeAuditRecord[];
   candidates: ManualMatchCandidate[];
-  periodLabel: string;
   settings: AuditSettings;
+  activities: AuditActivityEvent[];
   uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
-  onReportExported: (reportTitle: string, format: 'CSV' | 'Word' | 'PDF') => void;
+  onReportExported: (reportTitle: string, format: 'CSV' | 'Word' | 'PDF', period: string) => void;
   readOnly?: boolean;
 }
 
@@ -77,6 +80,55 @@ const safeFileName = (title: string) =>
 
 const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
+const MONTHS = [
+  { label: 'January', aliases: ['january', 'jan'] },
+  { label: 'February', aliases: ['february', 'feb'] },
+  { label: 'March', aliases: ['march', 'mar'] },
+  { label: 'April', aliases: ['april', 'apr'] },
+  { label: 'May', aliases: ['may'] },
+  { label: 'June', aliases: ['june', 'jun'] },
+  { label: 'July', aliases: ['july', 'jul'] },
+  { label: 'August', aliases: ['august', 'aug'] },
+  { label: 'September', aliases: ['september', 'sept', 'sep'] },
+  { label: 'October', aliases: ['october', 'oct'] },
+  { label: 'November', aliases: ['november', 'nov'] },
+  { label: 'December', aliases: ['december', 'dec'] },
+];
+
+const parsePeriodValue = (input?: string | null) => {
+  if (!input) return null;
+  const monthAlias = MONTHS.flatMap((month, index) => month.aliases.map((alias) => ({ alias, month: index + 1 })));
+  const namedMonth = input.match(/\b(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.?\s*[-_./,\s]+\s*(20\d{2}|\d{2})\b/i);
+  if (namedMonth) {
+    const month = monthAlias.find((entry) => entry.alias === namedMonth[1].toLowerCase())?.month;
+    const year = namedMonth[2].length === 2 ? `20${namedMonth[2]}` : namedMonth[2];
+    if (month) return `${year}-${String(month).padStart(2, '0')}`;
+  }
+  const yearMonth = input.match(/\b(20\d{2})[-_./ ](0?[1-9]|1[0-2])\b/);
+  if (yearMonth) return `${yearMonth[1]}-${String(Number(yearMonth[2])).padStart(2, '0')}`;
+  const monthYear = input.match(/\b(0?[1-9]|1[0-2])[-_./ ](20\d{2})\b/);
+  if (monthYear) return `${monthYear[2]}-${String(Number(monthYear[1])).padStart(2, '0')}`;
+  return null;
+};
+
+const formatPeriodValue = (value: string) => {
+  const [year, month] = value.split('-').map(Number);
+  return MONTHS[month - 1] ? `${MONTHS[month - 1].label} ${year}` : 'Period unavailable';
+};
+
+const reportFindingLabels = (record: EmployeeAuditRecord, threshold: number) => {
+  const findings: string[] = [];
+  if (!record.uan?.trim()) findings.push('UAN missing');
+  if (!record.ipNumber?.trim()) findings.push('IP missing');
+  if (record.uan && record.excelEE !== null && record.excelEE > 0 && record.epfEE === null) findings.push('Not found in PF ECR');
+  if (record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > threshold) findings.push('PF amount difference');
+  if ((record.excelIP ?? 0) > 0 && (record.esicIP === null || record.esicIP === 0)) findings.push('ESIC deducted, no payment found');
+  if ((record.excelIP ?? 0) > 0 && /no\s*work/i.test(record.esicReason ?? '')) findings.push('ESIC marked No Work');
+  if (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > threshold) findings.push('IP amount difference');
+  if (!findings.length && record.status !== 'Matched') findings.push(record.status);
+  return findings;
+};
+
 const missingIdentifierLabel = (record: EmployeeAuditRecord) => {
   const missing: string[] = [];
   if (!record.uan?.trim()) missing.push('UAN');
@@ -94,11 +146,24 @@ const missingIdentifierBadgeClass = (record: EmployeeAuditRecord) => {
   return 'bg-[#E6F8F0] border-[#10B981] text-[#065F46]';
 };
 
+const formatActivityTime = (timestamp: string) => {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return timestamp;
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Kolkata',
+  }).format(date);
+};
+
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   records,
   candidates,
-  periodLabel,
   settings,
+  activities,
   uploadedDocs,
   onReportExported,
   readOnly = false,
@@ -107,11 +172,72 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const [missingIdentifierMenuOpen, setMissingIdentifierMenuOpen] = useState(false);
   const [missingIdentifierSearch, setMissingIdentifierSearch] = useState('');
   const [selectedMissingIdentifierId, setSelectedMissingIdentifierId] = useState<string | null>(null);
+  const [contractorFilter, setContractorFilter] = useState('all');
+  const [departmentFilter, setDepartmentFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'All' | VerificationStatus>('All');
+  const [findingSearch, setFindingSearch] = useState('');
+  const [manualAuditPeriod, setManualAuditPeriod] = useState('');
+
+  const contractorOptions = useMemo(
+    () => [...new Set(records.map((record) => record.contractorName?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b)),
+    [records]
+  );
+  const departmentOptions = useMemo(
+    () => [...new Set(records.map((record) => record.department?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b)),
+    [records]
+  );
+  const locationOptions = useMemo(
+    () => [...new Set(records.map((record) => record.location?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b)),
+    [records]
+  );
+  const filteredRecords = useMemo(
+    () => records.filter((record) =>
+      (contractorFilter === 'all' || record.contractorName?.trim() === contractorFilter) &&
+      (departmentFilter === 'all' || record.department?.trim() === departmentFilter) &&
+      (locationFilter === 'all' || record.location?.trim() === locationFilter) &&
+      (statusFilter === 'All' || record.status === statusFilter)
+    ),
+    [records, contractorFilter, departmentFilter, locationFilter, statusFilter]
+  );
+
+  const periodResolution = useMemo(() => {
+    const sourceDocuments = [
+      { label: 'Salary Excel', doc: uploadedDocs.excel },
+      { label: 'PF PDF', doc: uploadedDocs.epf },
+      { label: 'IP PDF', doc: uploadedDocs.esic },
+    ].filter((source): source is { label: string; doc: UploadedDocState } => Boolean(source.doc));
+    const sourcePeriods = sourceDocuments.map(({ label, doc }) => ({
+      label,
+      fileName: doc.fileName,
+      value: parsePeriodValue(doc.periodLabel) ?? parsePeriodValue(doc.fileName),
+    }));
+    const knownPeriods = [...new Set(sourcePeriods.map((source) => source.value).filter((value): value is string => Boolean(value)))];
+    if (knownPeriods.length > 1) return { status: 'conflict' as const, value: null, sources: sourcePeriods };
+    if (knownPeriods.length === 1) {
+      const allSourcesIdentified = sourcePeriods.length > 0 && sourcePeriods.every((source) => Boolean(source.value));
+      return { status: allSourcesIdentified ? 'agreed' as const : 'partial' as const, value: knownPeriods[0], sources: sourcePeriods };
+    }
+    return { status: 'unavailable' as const, value: null, sources: sourcePeriods };
+  }, [uploadedDocs]);
+  const activeAuditPeriodValue = manualAuditPeriod || (periodResolution.status === 'conflict' ? '' : periodResolution.value ?? '');
+  const reportPeriodLabel = activeAuditPeriodValue
+    ? formatPeriodValue(activeAuditPeriodValue)
+    : periodResolution.status === 'conflict' ? 'Source periods differ' : 'Period unavailable';
+  const periodStatusLabel = manualAuditPeriod
+    ? 'Manual selection'
+    : periodResolution.status === 'agreed'
+    ? 'Sources agree'
+    : periodResolution.status === 'partial'
+    ? 'Detected from some files'
+    : periodResolution.status === 'conflict'
+    ? 'Source periods differ'
+    : 'Not detected';
 
   const reports = useMemo<ReportDefinition[]>(() => {
-    const matchedCount = records.filter((r) => r.status === 'Matched').length;
-    const totalEE = records.reduce((s, r) => s + (r.excelEE ?? 0), 0);
-    const totalIP = records.reduce((s, r) => s + (r.excelIP ?? 0), 0);
+    const matchedCount = filteredRecords.filter((r) => r.status === 'Matched').length;
+    const totalEE = filteredRecords.reduce((s, r) => s + (r.excelEE ?? 0), 0);
+    const totalIP = filteredRecords.reduce((s, r) => s + (r.excelIP ?? 0), 0);
 
     return [
       {
@@ -119,17 +245,17 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         title: 'Comprehensive Audit Report',
         subtitle: 'One report with selectable PF, ESIC, identity, and variance sections.',
         categoryLabel: 'MASTER AUDIT',
-        subset: records,
+        subset: filteredRecords,
         metricLabel: 'Matched',
-        metricValue: `${matchedCount} / ${records.length} (${formatINR(totalEE + totalIP)})`,
+        metricValue: `${matchedCount} / ${filteredRecords.length} (${formatINR(totalEE + totalIP)})`,
         accent: 'lilac',
       },
     ];
-  }, [records]);
+  }, [filteredRecords]);
 
   const employeesMissingIdentifiers = useMemo(
-    () => records.filter((record) => !record.uan?.trim() || !record.ipNumber?.trim()),
-    [records]
+    () => filteredRecords.filter((record) => !record.uan?.trim() || !record.ipNumber?.trim()),
+    [filteredRecords]
   );
   const filteredMissingIdentifierRecords = useMemo(() => {
     const query = missingIdentifierSearch.trim().toLowerCase();
@@ -143,6 +269,33 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const selectedMissingIdentifier = employeesMissingIdentifiers.find(
     (record) => record.id === selectedMissingIdentifierId
   ) ?? null;
+  const overviewCounts = useMemo(() => ({
+    total: filteredRecords.length,
+    matched: filteredRecords.filter((record) => record.status === 'Matched').length,
+    mismatches: filteredRecords.filter((record) => record.status === 'Mismatch').length,
+    needsReview: filteredRecords.filter((record) => record.status === 'Needs Review').length,
+    missingRecords: filteredRecords.filter((record) => record.status === 'Missing Record').length,
+    missingIdentifiers: filteredRecords.filter((record) => !record.uan?.trim() || !record.ipNumber?.trim()).length,
+    pfExcel: filteredRecords.reduce((total, record) => total + (record.excelEE ?? 0), 0),
+    pfPdf: filteredRecords.reduce((total, record) => total + (record.epfEE ?? 0), 0),
+    ipExcel: filteredRecords.reduce((total, record) => total + (record.excelIP ?? 0), 0),
+    ipPdf: filteredRecords.reduce((total, record) => total + (record.esicIP ?? 0), 0),
+  }), [filteredRecords]);
+  const keyFindings = useMemo(() => {
+    const query = findingSearch.trim().toLowerCase();
+    return filteredRecords
+      .map((record) => ({ record, findings: reportFindingLabels(record, settings.differenceThreshold) }))
+      .filter(({ record, findings }) => findings.length > 0 && (
+        !query || `${record.name} ${record.empCode} ${record.department} ${findings.join(' ')} ${record.status}`.toLowerCase().includes(query)
+      ));
+  }, [filteredRecords, findingSearch, settings.differenceThreshold]);
+  const recentReportActivity = activities
+    .filter((activity) => activity.category === 'report')
+    .slice(0, 5);
+  const filtersActive = contractorFilter !== 'all' || departmentFilter !== 'all' || locationFilter !== 'all' || statusFilter !== 'All';
+  const currentReportDate = new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
+  }).format(new Date());
 
   const openEditor = (rep: ReportDefinition) => {
     setMissingIdentifierMenuOpen(false);
@@ -159,7 +312,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       report: rep,
       title: rep.title,
       reportDate: dateLabel,
-      overview: `${periodLabel}: This report reflects the current payroll contribution verification results for the selected employee scope.`,
+      overview: `${reportPeriodLabel}: This report reflects the current payroll contribution verification results for the selected employee scope.`,
       observations: 'Review the discrepancy summary, employee status, and contribution details for the records included in this report.',
       recommendations: 'Resolve any flagged records and confirm the supporting source documents before sharing final figures.',
       organizationName: settings.organizationName,
@@ -276,7 +429,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   ].filter((source): source is { label: string; doc: UploadedDocState } => Boolean(source.doc));
   const exportFileBase = (reportDraft: ReportDraft) => {
     const reportName = safeFileName(reportDraft.title);
-    const periodName = safeFileName(periodLabel);
+    const periodName = safeFileName(reportPeriodLabel);
     return reportDraft.fileNameOrder === 'period-report'
       ? `${periodName}_${reportName}`
       : `${reportName}_${periodName}`;
@@ -341,7 +494,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       ['Organization', reportDraft.organizationName || '-'].map(csvCell).join(','),
       ['Prepared by', reportDraft.preparedBy || '-'].map(csvCell).join(','),
       ['Reviewed by', reportDraft.reviewedBy || '-'].map(csvCell).join(','),
-      ['Period', periodLabel].map(csvCell).join(','),
+      ['Period', reportPeriodLabel].map(csvCell).join(','),
       ['Report date', reportDraft.reportDate].map(csvCell).join(','),
       ['Report status', readinessLabel].map(csvCell).join(','),
       ['Included sections', [reportDraft.includeMissingUan && 'UAN unavailable', reportDraft.includeUanNotInEcr && 'UAN not in PF ECR', reportDraft.includePfDiscrepancy && 'PF discrepancy', reportDraft.includeEsicNotPaid && 'ESIC deducted not paid', reportDraft.includeEsicNoWork && 'ESIC No Work', reportDraft.includeAboveThreshold && 'Above threshold', reportDraft.includeMissingIdentifiers && 'Missing identifiers'].filter(Boolean).join('; ')].map(csvCell).join(','),
@@ -402,7 +555,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       .requirement-section{margin:18px 0;break-inside:auto}.requirement-section h2{font-size:14px;border-bottom:2px solid #1e293b;padding-bottom:6px}.audit-table{width:100%;border-collapse:collapse;font-size:9px;margin:8px 0 16px}.audit-table th{background:#f3efff;text-align:left}.audit-table th,.audit-table td{border:1px solid #cbd5e1;padding:6px;vertical-align:top}.audit-table tr:nth-child(even){background:#faf8ff}.compact-employee-table{font-size:7.5pt;table-layout:fixed}.compact-employee-table th,.compact-employee-table td{overflow-wrap:anywhere}.compact-employee-table tr:nth-child(even){background:#faf8ff}@media(max-width:650px){.compact-employee-table{font-size:6.5pt}.compact-employee-table td,.compact-employee-table th{padding:3px!important}}
         @page{size:${reportDraft.pageSize} portrait;margin:13mm}*{box-sizing:border-box}body{font:10.5pt Arial,sans-serif;color:#172033;margin:22px;line-height:1.5;background:#f5f3f8}.report-sheet{max-width:980px;margin:0 auto;background:#fff;padding:22px;border:1px solid #d8d2e4}.masthead{background:#172033;color:#fff;padding:20px 22px;margin:-22px -22px 18px;border-bottom:5px solid #9a7af1}.brand{display:flex;align-items:center;gap:9px;color:#e8defe;font-size:9pt;font-weight:bold;letter-spacing:.08em}.brand-mark{display:grid;place-items:center;width:27px;height:27px;background:#9a7af1;color:#fff;border:2px solid #fff;font-weight:bold}.brand small{display:block;margin-top:3px;color:#c7d2e2;font-size:6.5pt;letter-spacing:.12em}.report-kicker{margin-top:17px;color:#c4b5fd;font-size:8pt;font-weight:bold;letter-spacing:.12em}.masthead h1{font-size:23pt;line-height:1.2;margin:5px 0 14px;color:#fff}.meta-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px;color:#e2e8f0;font-size:9pt}.meta-grid span{display:block;color:#b7c2d3;font-size:7pt;font-weight:bold;text-transform:uppercase;letter-spacing:.08em;margin-bottom:2px}.scope-note{display:inline-block;border:1px solid #c4b5fd;background:#f3efff;color:#5b36a7;border-radius:3px;padding:5px 9px;margin:0 0 10px;font-size:8pt;font-weight:bold}.readiness{border:1px solid #8b6de0;border-left:5px solid #8b6de0;background:#f3efff;padding:9px 12px;margin:0 0 17px;font-weight:bold;color:#41277c}.readiness-warning{border-color:#f59e0b;border-left-color:#f59e0b;background:#fff7e6;color:#713f12}h2{font-size:14pt;margin:20px 0 9px;padding:0 0 6px;border-bottom:2px solid #e8e2f2;color:#24304a}.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}.summary div{border:1px solid #ddd5eb;border-top:4px solid #9a7af1;border-radius:3px;padding:10px 11px;background:#faf8ff}.summary div:nth-child(2){border-top-color:#10b981;background:#f2fbf7}.summary div:nth-child(3){border-top-color:#f43f5e;background:#fff5f6}.summary div:nth-child(4){border-top-color:#f59e0b;background:#fff9ed}.summary b{display:block;font-size:8pt;color:#64748b;text-transform:uppercase;letter-spacing:.05em}.summary strong{display:block;font-size:16pt;margin-top:3px}.source-item{border-left:4px solid #10b981;background:#f2fbf7;padding:9px 12px;margin:8px 0;font-size:9pt}p{line-height:1.55;margin:9px 0}.section-caption{margin:-3px 0 11px;color:#64748b;font-size:9pt}.employee-card{border:1px solid #d3c9e8;border-left:6px solid #8b6de0;background:#fcfbff;padding:17px 18px;margin:15px 0 18px;break-inside:avoid;page-break-inside:avoid}.employee-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;border-bottom:2px solid #e9e2f5;padding-bottom:12px;margin-bottom:12px}.employee-head h3{font-size:15pt;line-height:1.3;margin:3px 0 4px;overflow-wrap:anywhere}.record-label{font-size:7pt;color:#7b61c8;font-weight:bold;letter-spacing:.12em}.employee-sub{font-size:9pt;color:#596579}.employee-sub span{color:#a78bfa;padding:0 3px}.status{font-size:8pt;font-weight:bold;border:1px solid #cbd5e1;border-radius:3px;padding:5px 8px;white-space:nowrap;background:#fff}.status-matched{background:#e7f7ee;color:#11613c}.status-mismatch{background:#fff0f0;color:#aa2430}.status-review{background:#fff6df;color:#805400}.identifiers{margin:0 0 12px;padding:10px 12px;border:1px solid #e5e7eb;border-radius:3px;background:#f8fafc;font-size:8pt;color:#475569}.identifiers>strong,.review-detail>strong,.audit-note>strong{font-size:7pt;color:#6d58ad;letter-spacing:.08em}.identifier-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px;font-size:9pt;color:#172033;overflow-wrap:anywhere}.identifier-values small{display:block;color:#64748b;font-size:7pt;font-weight:bold;margin-bottom:2px}.contribution-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}.contribution-block{font-size:9pt;padding:11px 12px;background:#f5f1ff;border:1px solid #d9cff0;border-top:3px solid #9a7af1;border-radius:3px}.contribution-block.esic{background:#eefaf6;border-color:#cbe9dd;border-top-color:#10b981}.contribution-block>strong{display:block;margin-bottom:7px;color:#33245c;font-size:9pt}.contribution-block.esic>strong{color:#155c45}.amount-line{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-top:1px solid rgba(100,116,139,.16);font-size:8.5pt}.amount-line span{color:#64748b}.amount-line b{text-align:right;overflow-wrap:anywhere}.amount-line.difference{font-weight:bold}.review-detail{font-size:9pt;margin:12px 0;padding:10px 12px;background:#fff8e8;border-left:4px solid #f59e0b}.audit-note{font-size:9pt;margin:12px 0 0;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-left:4px solid #94a3b8;overflow-wrap:anywhere}.empty-state{border:1px solid #a7d8c3;border-left:5px solid #10b981;background:#effaf4;color:#155c45;padding:16px;margin:10px 0;font-weight:bold;border-radius:3px}@media(max-width:650px){.summary{grid-template-columns:repeat(2,minmax(0,1fr))}.contribution-grid,.meta-grid{grid-template-columns:1fr}}@media print{body{margin:0;background:#fff}.report-sheet{max-width:none;border:0;padding:0}.masthead{margin:0 0 16px;padding:16px 18px;print-color-adjust:exact;-webkit-print-color-adjust:exact}.summary div,.employee-card,.identifiers,.contribution-block,.review-detail,.audit-note,.readiness,.scope-note,.empty-state,.source-item{print-color-adjust:exact;-webkit-print-color-adjust:exact}.employee-card{margin:13px 0 16px;padding:15px 16px}.employee-card+ .employee-card{break-before:auto}.contribution-block,.identifiers,.review-detail,.audit-note{break-inside:avoid}}
       </style></head><body><main class="report-sheet">
-      <header class="masthead"><div class="brand"><span class="brand-mark">A</span><div>AUDITLY<small>PAYROLL CONTRIBUTION AUDIT</small></div></div><div class="report-kicker">${escapeHtml(reportDraft.report.categoryLabel)} REPORT</div><h1>${escapeHtml(reportDraft.title)}</h1><div class="meta-grid"><div><span>Company / client</span>${escapeHtml(reportDraft.organizationName || 'Organization not set')}</div><div><span>Audit period</span>${escapeHtml(periodLabel)}</div><div><span>Report date</span>${escapeHtml(reportDraft.reportDate)}</div><div><span>Prepared / reviewed</span>${escapeHtml([reportDraft.preparedBy, reportDraft.reviewedBy].filter(Boolean).join(' / ') || 'Not specified')}</div></div></header>
+      <header class="masthead"><div class="brand"><span class="brand-mark">A</span><div>AUDITLY<small>PAYROLL CONTRIBUTION AUDIT</small></div></div><div class="report-kicker">${escapeHtml(reportDraft.report.categoryLabel)} REPORT</div><h1>${escapeHtml(reportDraft.title)}</h1><div class="meta-grid"><div><span>Company / client</span>${escapeHtml(reportDraft.organizationName || 'Organization not set')}</div><div><span>Audit period</span>${escapeHtml(reportPeriodLabel)}</div><div><span>Report date</span>${escapeHtml(reportDraft.reportDate)}</div><div><span>Prepared / reviewed</span>${escapeHtml([reportDraft.preparedBy, reportDraft.reviewedBy].filter(Boolean).join(' / ') || 'Not specified')}</div></div></header>
       <div class="scope-note">EMPLOYEE DETAIL SCOPE &nbsp; ${escapeHtml(scopeLabel)}</div>
       <div class="readiness ${reportStatus === 'Draft' ? 'readiness-warning' : ''}">Report status: ${escapeHtml(reportStatus)}${openCount || pendingCount ? ` &middot; ${openCount} open employee items &middot; ${pendingCount} pending review suggestions` : ''}</div>
       ${reportDraft.includeOverview ? `<h2>Executive Overview</h2><p>${paragraphize(reportDraft.overview)}</p>` : ''}
@@ -493,7 +646,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       '<p style="margin:0 0 15pt;color:#ffffff;font-size:25pt;font-weight:bold;line-height:1.15;">' + escapeHtml(reportDraft.title) + '</p>' +
       '<table width="100%" border="0" cellspacing="0" cellpadding="0"><tr>' +
       metaCell('Company / client', reportDraft.organizationName || 'Organization not set') +
-      metaCell('Audit period', periodLabel) +
+      metaCell('Audit period', reportPeriodLabel) +
       '</tr><tr>' +
       metaCell('Report date', reportDraft.reportDate) +
       metaCell('Prepared / reviewed', [reportDraft.preparedBy, reportDraft.reviewedBy].filter(Boolean).join(' / ') || 'Not specified') +
@@ -539,7 +692,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const downloadCsv = () => {
     if (!draft) return;
     triggerClientFileDownload(`${exportFileBase(draft)}.csv`, buildCsv(draft));
-    onReportExported(draft.title, 'CSV');
+    onReportExported(draft.title, 'CSV', reportPeriodLabel);
   };
 
   const downloadWord = () => {
@@ -549,7 +702,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       buildWordHtml(draft),
       'application/msword;charset=utf-8'
     );
-    onReportExported(draft.title, 'Word');
+    onReportExported(draft.title, 'Word', reportPeriodLabel);
   };
 
   const printPdf = () => {
@@ -558,6 +711,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       triggerClientFileDownload(`${exportFileBase(draft)}.html`, html, 'text/html;charset=utf-8');
+      onReportExported(draft.title, 'PDF', reportPeriodLabel);
       return;
     }
     printWindow.document.open();
@@ -567,86 +721,205 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     window.setTimeout(() => {
       if (!printWindow.closed) printWindow.print();
     }, 300);
-    onReportExported(draft.title, 'PDF');
+    onReportExported(draft.title, 'PDF', reportPeriodLabel);
   };
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
-      {/* Top Info Bar */}
-      <div className="shrink-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3.5 py-2 shadow-[3px_3px_0px_#0E0E10] flex items-center justify-between gap-2">
-        <div className="text-[11px] text-[#64748B] truncate">
-          Reports use current verification results for <strong className="text-[#0F172A]">{periodLabel}</strong>. Review decisions are included in exports.
+      <div className="shrink-0 bg-white border-2 border-[#1E293B] rounded-[4px] px-3.5 py-2 shadow-[3px_3px_0px_#0E0E10] flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold text-[#0F172A]">Reports use the current verification results.</div>
+          <div className="text-[10px] text-[#64748B]">Prepared {currentReportDate} · Payroll period: <strong className="text-[#0F172A]">{reportPeriodLabel}</strong></div>
         </div>
-        <span className="px-2 py-0.5 bg-[#ECE6FD] border border-[#1E293B] rounded-[3px] text-[9.5px] font-mono font-bold text-[#0F172A] whitespace-nowrap shrink-0">
-          {records.length} RECORDS · {candidates.filter((candidate) => candidate.decision === 'Pending').length} PENDING REVIEWS
+        <span className="px-2 py-0.5 bg-[#ECE6FD] border border-[#1E293B] rounded-[3px] text-[9.5px] font-mono font-bold text-[#0F172A] whitespace-nowrap">
+          {filteredRecords.length} RECORDS · {candidates.filter((candidate) => candidate.decision === 'Pending' && filteredRecords.some((record) => record.id === candidate.employeeRecordId)).length} PENDING REVIEWS
         </span>
       </div>
 
-      {/* 3x2 Report Grid */}
-      <div className="flex-1 min-h-0 overflow-y-auto audit-scroll">
-        <div className="grid grid-cols-1 gap-2.5 pb-1">
-          {reports.map((rep) => {
-            const badgeBg =
-              rep.accent === 'coral'
-                ? 'bg-[#F43F5E]/12 border-[#F43F5E]'
-                : rep.accent === 'amber'
-                ? 'bg-[#F59E0B]/15 border-[#F59E0B]'
-                : rep.accent === 'emerald'
-                ? 'bg-[#E6F8F0] border-[#10B981]'
-                : 'bg-[#ECE6FD] border-[#9A7AF1]';
-
-            return (
-              <article
-                key={rep.id}
-                className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col justify-between gap-2 min-h-0"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span
-                      className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider rounded-[3px] border ${badgeBg} text-[#0F172A] whitespace-nowrap`}
-                    >
-                      {rep.categoryLabel}
-                    </span>
-                    {!readOnly && <button
-                      type="button"
-                      onClick={() => openEditor(rep)}
-                      className="inline-flex items-center gap-1 text-[10.5px] font-bold text-[#64748B] hover:text-[#0F172A] cursor-pointer whitespace-nowrap"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      <span>Edit report</span>
-                    </button>}
-                  </div>
-
-                  <h3 className="font-display text-[13.5px] font-bold text-[#0F172A] leading-tight truncate">
-                    {rep.title}
-                  </h3>
-                  <p className="text-[11px] text-[#64748B] mt-1 leading-snug line-clamp-2">
-                    {rep.subtitle}
-                  </p>
+      <div className="flex-1 min-h-0 overflow-y-auto audit-scroll pr-1">
+        <div className="space-y-2.5 pb-1">
+          <section className="grid grid-cols-1 gap-2.5 xl:grid-cols-[1.35fr_1fr]">
+            <div className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#64748B]"><CalendarDays className="h-3.5 w-3.5 text-[#9A7AF1]" /> Audit period</div>
+                  <h2 className="mt-1 text-base font-bold text-[#0F172A]">{reportPeriodLabel}</h2>
+                  <p className="mt-0.5 text-[10px] text-[#64748B]">Report date: {currentReportDate}. Payroll period comes from the source files or your selection.</p>
                 </div>
+                <span className={`border-2 px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${periodResolution.status === 'conflict' && !manualAuditPeriod ? 'border-[#F59E0B] bg-[#FFF7E6] text-[#92400E]' : periodResolution.status === 'agreed' || manualAuditPeriod ? 'border-[#10B981] bg-[#E6F8F0] text-[#065F46]' : 'border-[#9A7AF1] bg-[#ECE6FD] text-[#5B36A7]'}`}>
+                  {periodStatusLabel}
+                </span>
+              </div>
+              {periodResolution.sources.length > 0 && (
+                <div className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-3">
+                  {periodResolution.sources.map((source) => (
+                    <div key={source.label} className="min-w-0 border border-[#E2DCD5] bg-[#F7F3F0] px-2 py-1.5 text-[10px]">
+                      <div className="font-bold text-[#0F172A]">{source.label}</div>
+                      <div className="truncate text-[#64748B]" title={source.fileName}>{source.value ? formatPeriodValue(source.value) : 'Period not detected'}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {periodResolution.status === 'conflict' && !manualAuditPeriod && <p className="mt-2 border-l-4 border-[#F59E0B] bg-[#FFF7E6] px-2 py-1.5 text-[10px] text-[#713F12]">The uploaded files show different periods. Select the period this report should use.</p>}
+              {periodResolution.status === 'partial' && !manualAuditPeriod && <p className="mt-2 text-[10px] text-[#64748B]">A period was detected in some files. Check the source rows and confirm the report period.</p>}
+            </div>
 
-                <div className="space-y-2 shrink-0">
-                  <div className="px-2.5 py-1.5 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
-                    <span className="text-[#64748B] font-medium whitespace-nowrap">
-                      {rep.metricLabel}
-                    </span>
-                    <span className="font-mono font-bold text-[#0F172A] tabular-nums whitespace-nowrap truncate">
-                      {rep.metricValue}
-                    </span>
+            <div className="bg-[#F7F3F0] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col justify-center">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-[#334155]" htmlFor="reports-audit-period">Set or confirm payroll period</label>
+              <input
+                id="reports-audit-period"
+                type="month"
+                value={manualAuditPeriod || (periodResolution.status === 'conflict' ? '' : periodResolution.value ?? '')}
+                onChange={(event) => setManualAuditPeriod(event.target.value)}
+                className="mt-1 w-full bg-white border-2 border-[#1E293B] rounded-[4px] px-2.5 py-2 text-sm font-semibold text-[#0F172A] shadow-[2px_2px_0px_#0E0E10] focus:outline-none focus:border-[#9A7AF1]"
+              />
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[#64748B]">This period is included in the report and export filename. It is separate from the report preparation date.</p>
+              {manualAuditPeriod && <button type="button" onClick={() => setManualAuditPeriod('')} className="mt-2 self-start border-b border-[#5B36A7] text-[10px] font-bold text-[#5B36A7] hover:text-[#0F172A]">Use detected period</button>}
+            </div>
+          </section>
+
+          <section aria-label="Audit summary">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-6">
+              {[
+                { label: 'Employees', value: overviewCounts.total, detail: 'current filtered scope', color: 'border-t-[#1E293B]', valueColor: 'text-[#0F172A]' },
+                { label: 'Matched', value: overviewCounts.matched, detail: 'verified records', color: 'border-t-[#10B981]', valueColor: 'text-[#059669]' },
+                { label: 'Mismatches', value: overviewCounts.mismatches, detail: 'amount differences', color: 'border-t-[#F43F5E]', valueColor: 'text-[#E11D48]' },
+                { label: 'Needs review', value: overviewCounts.needsReview, detail: 'manual attention', color: 'border-t-[#F59E0B]', valueColor: 'text-[#D97706]' },
+                { label: 'Missing records', value: overviewCounts.missingRecords, detail: 'no challan match', color: 'border-t-[#F43F5E]', valueColor: 'text-[#E11D48]' },
+                { label: 'Missing UAN / IP', value: overviewCounts.missingIdentifiers, detail: 'identifier incomplete', color: 'border-t-[#9A7AF1]', valueColor: 'text-[#7C5CE0]' },
+              ].map((item) => (
+                <div key={item.label} className={`min-w-0 bg-white border-2 border-t-4 ${item.color} border-[#1E293B] rounded-[4px] px-2.5 py-2 shadow-[2px_2px_0px_#0E0E10]">
+                  <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#64748B]">{item.label}</div>
+                  <div className={`mt-0.5 text-xl font-bold leading-none tabular-nums ${item.valueColor}`}>{item.value}</div>
+                  <div className="mt-1 truncate text-[9px] text-[#64748B]">{item.detail}</div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-[#1E293B] bg-white px-3 py-2 shadow-[2px_2px_0px_#0E0E10]">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">PF · Excel / PDF</span>
+                <span className="font-mono text-[11px] font-semibold text-[#334155]">{formatINR(overviewCounts.pfExcel)} / {uploadedDocs.epf ? formatINR(overviewCounts.pfPdf) : 'PDF not uploaded'}</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-[#1E293B] bg-white px-3 py-2 shadow-[2px_2px_0px_#0E0E10]">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">IP · Excel / PDF</span>
+                <span className="font-mono text-[11px] font-semibold text-[#334155]">{formatINR(overviewCounts.ipExcel)} / {uploadedDocs.esic ? formatINR(overviewCounts.ipPdf) : 'PDF not uploaded'}</span>
+              </div>
+            </div>
+            <p className="mt-1 px-1 text-[9px] text-[#64748B]">PDF totals add extracted employee contributions. Missing employee records remain visible in the counts above.</p>
+          </section>
+
+          <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5"><Filter className="h-3.5 w-3.5 text-[#9A7AF1]" /><h2 className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A]">Filter current audit</h2></div>
+              <span className="font-mono text-[9px] text-[#64748B]">Showing {filteredRecords.length} of {records.length} employees</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Contractor
+                <select value={contractorFilter} onChange={(event) => setContractorFilter(event.target.value)} disabled={!contractorOptions.length} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A] disabled:text-[#94A3B8]">
+                  <option value="all">All contractors</option>
+                  {!contractorOptions.length && <option disabled>No contractor data</option>}
+                  {contractorOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Department
+                <select value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A]">
+                  <option value="all">All departments</option>
+                  {departmentOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Location
+                <select value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)} disabled={!locationOptions.length} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A] disabled:text-[#94A3B8]">
+                  <option value="all">All locations</option>
+                  {!locationOptions.length && <option disabled>No location data</option>}
+                  {locationOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              </label>
+              <label className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Verification status
+                <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'All' | VerificationStatus)} className="mt-1 w-full min-w-0 bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] px-2 py-2 text-[11px] font-semibold text-[#0F172A]">
+                  <option value="All">All statuses</option>
+                  {(['Matched', 'Mismatch', 'Needs Review', 'Blank IP', 'Missing Record'] as VerificationStatus[]).map((status) => <option key={status} value={status}>{status}</option>)}
+                </select>
+              </label>
+            </div>
+            {filtersActive && <button type="button" onClick={() => { setContractorFilter('all'); setDepartmentFilter('all'); setLocationFilter('all'); setStatusFilter('All'); }} className="mt-2 border-b border-[#5B36A7] text-[10px] font-bold text-[#5B36A7] hover:text-[#0F172A]">Clear filters</button>}
+          </section>
+
+          <section className="bg-white border-2 border-[#1E293B] rounded-[4px] shadow-[3px_3px_0px_#0E0E10] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#1E293B] bg-[#F7F3F0] px-3 py-2">
+              <div><h2 className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A]">Key findings preview</h2><p className="text-[9px] text-[#64748B]">Issues from the currently filtered employee records.</p></div>
+              <div className="flex items-center gap-2">
+                <span className="border border-[#1E293B] bg-[#ECE6FD] px-2 py-1 font-mono text-[9px] font-bold text-[#0F172A]">{keyFindings.length} FINDINGS</span>
+                <label className="flex items-center gap-1.5 border-2 border-[#1E293B] bg-white px-2 shadow-[2px_2px_0px_#0E0E10]">
+                  <Search className="h-3.5 w-3.5 text-[#64748B]" />
+                  <input aria-label="Search report findings" type="search" value={findingSearch} onChange={(event) => setFindingSearch(event.target.value)} placeholder="Search findings..." className="w-36 bg-transparent py-1.5 text-[10px] outline-none placeholder:text-[#94A3B8]" />
+                </label>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[740px] border-collapse text-left">
+                <thead className="bg-white border-b border-[#1E293B]"><tr className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">
+                  <th className="px-2.5 py-2">Employee</th><th className="px-2 py-2">Finding</th><th className="px-2 py-2">PF · Excel / PDF</th><th className="px-2 py-2">IP · Excel / PDF</th><th className="px-2 py-2">Status</th>
+                </tr></thead>
+                <tbody className="divide-y divide-[#E2DCD5] text-[10px]">
+                  {keyFindings.slice(0, 8).map(({ record, findings }) => (
+                    <tr key={record.id} className="hover:bg-[#F7F3F0]">
+                      <td className="px-2.5 py-2"><div className="font-bold text-[#0F172A]">{record.name}</div><div className="font-mono text-[9px] text-[#64748B]">{record.empCode} · {record.department}</div></td>
+                      <td className="px-2 py-2"><div className="flex max-w-[280px] flex-wrap gap-1">{findings.slice(0, 3).map((finding) => <span key={finding} className={`border px-1.5 py-0.5 text-[9px] font-semibold ${/missing|unpaid|not found|no work/i.test(finding) ? 'border-[#F59E0B] bg-[#FFF7E6] text-[#92400E]' : 'border-[#9A7AF1] bg-[#ECE6FD] text-[#5B36A7]'}`}>{finding}</span>)}</div></td>
+                      <td className="px-2 py-2 font-mono text-[9px] text-[#334155]">{record.excelEE === null ? 'Blank' : formatINR(record.excelEE)} / {record.epfEE === null ? 'Missing' : formatINR(record.epfEE)}</td>
+                      <td className="px-2 py-2 font-mono text-[9px] text-[#334155]">{record.excelIP === null ? 'Blank' : formatINR(record.excelIP)} / {record.esicIP === null ? 'Missing' : formatINR(record.esicIP)}</td>
+                      <td className="px-2 py-2"><span className={`inline-flex border px-1.5 py-0.5 text-[9px] font-bold uppercase ${record.status === 'Matched' ? 'border-[#10B981] bg-[#E6F8F0] text-[#065F46]' : record.status === 'Mismatch' || record.status === 'Missing Record' ? 'border-[#F43F5E] bg-[#FFE4E6] text-[#BE123C]' : 'border-[#F59E0B] bg-[#FFF7E6] text-[#92400E]'}`}>{record.status}</span></td>
+                    </tr>
+                  ))}
+                  {!keyFindings.length && <tr><td colSpan={5} className="px-3 py-7 text-center text-xs font-semibold text-[#64748B]">No findings for the selected filters.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            {keyFindings.length > 8 && <div className="border-t border-[#E2DCD5] px-3 py-1.5 text-right text-[9px] text-[#64748B]">Showing 8 of {keyFindings.length} findings. Use the report filters to narrow the list.</div>}
+          </section>
+
+          <section className="space-y-2">
+            {reports.map((rep) => (
+              <article key={rep.id} className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="inline-flex border border-[#9A7AF1] bg-[#ECE6FD] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#0F172A]">{rep.categoryLabel}</span>
+                    <h2 className="mt-1 text-[14px] font-bold text-[#0F172A]">{rep.title}</h2>
+                    <p className="text-[10px] text-[#64748B]">One report with selectable PF, ESIC, identity, and variance sections.</p>
                   </div>
-
-                  {!readOnly ? <button
-                    type="button"
-                    onClick={() => openEditor(rep)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 bg-[#9A7AF1] border-2 border-[#0E0E10] rounded-[4px] text-[11px] font-bold text-[#FFFFFF] shadow-[2px_2px_0px_#0E0E10] hover:bg-[#8965ec] cursor-pointer whitespace-nowrap"
-                  >
-                    <Pencil className="w-3.5 h-3.5 shrink-0" />
-                    <span>Edit &amp; Export</span>
-                  </button> : <div className="w-full border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1.5 text-center text-[10px] font-bold uppercase tracking-wide text-[#64748B]">Auditor-managed report</div>}
+                  <div className="flex items-center gap-2">
+                    <span className="border border-[#E2DCD5] bg-[#F7F3F0] px-2 py-1 font-mono text-[9px] font-bold text-[#0F172A]">{overviewCounts.matched} / {overviewCounts.total} MATCHED</span>
+                    {!readOnly && <button type="button" onClick={() => openEditor(rep)} className="inline-flex items-center gap-1 border-2 border-[#1E293B] bg-white px-2 py-1 text-[10px] font-bold text-[#0F172A] hover:bg-[#ECE6FD]"><Pencil className="h-3 w-3" />Edit report</button>}
+                  </div>
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto] sm:items-center">
+                  <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    <div className="border border-[#E2DCD5] bg-[#F7F3F0] px-2 py-1.5 text-[10px]"><span className="font-bold text-[#0F172A]">PF · Excel / PDF</span><span className="ml-2 font-mono text-[#64748B]">{formatINR(overviewCounts.pfExcel)} / {uploadedDocs.epf ? formatINR(overviewCounts.pfPdf) : 'Not uploaded'}</span></div>
+                    <div className="border border-[#E2DCD5] bg-[#F7F3F0] px-2 py-1.5 text-[10px]"><span className="font-bold text-[#0F172A]">IP · Excel / PDF</span><span className="ml-2 font-mono text-[#64748B]">{formatINR(overviewCounts.ipExcel)} / {uploadedDocs.esic ? formatINR(overviewCounts.ipPdf) : 'Not uploaded'}</span></div>
+                  </div>
+                  {!readOnly ? <button type="button" onClick={() => openEditor(rep)} className="inline-flex items-center justify-center gap-1.5 border-2 border-[#0E0E10] bg-[#9A7AF1] px-4 py-2 text-[11px] font-bold text-white shadow-[2px_2px_0px_#0E0E10] hover:bg-[#8965ec]"><Pencil className="h-3.5 w-3.5" />Edit &amp; Export report</button> : <span className="text-[9px] font-bold uppercase tracking-wide text-[#64748B]">Auditor-managed report</span>}
                 </div>
               </article>
-            );
-          })}
+            ))}
+          </section>
+
+          <section className="bg-white border-2 border-[#1E293B] rounded-[4px] shadow-[3px_3px_0px_#0E0E10] overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b-2 border-[#1E293B] bg-[#F7F3F0] px-3 py-2">
+              <div className="flex items-center gap-1.5"><History className="h-3.5 w-3.5 text-[#9A7AF1]" /><h2 className="text-[11px] font-bold uppercase tracking-wider text-[#0F172A]">Recent report exports</h2></div>
+              <span className="font-mono text-[9px] text-[#64748B]">LATEST {Math.min(recentReportActivity.length, 5)}</span>
+            </div>
+            {recentReportActivity.length ? (
+              <div className="divide-y divide-[#E2DCD5]">
+                {recentReportActivity.map((activity) => (
+                  <div key={activity.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0"><div className="truncate text-[10px] font-bold text-[#0F172A]">{activity.detail}</div><div className="text-[9px] text-[#64748B]">{activity.title}</div></div>
+                    <time className="shrink-0 font-mono text-[9px] text-[#64748B]">{formatActivityTime(activity.timestamp)}</time>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="px-3 py-4 text-[10px] text-[#64748B]">No report exports yet. Your recent PDF, Word, and CSV exports will appear here.</div>
+            )}
+          </section>
         </div>
       </div>
 
@@ -655,7 +928,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           <div className="w-full max-w-6xl max-h-[94vh] bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] shadow-[6px_6px_0px_#0E0E10] flex flex-col overflow-hidden">
             <div className="px-4 py-3 bg-[#F7F3F0] border-b-2 border-[#1E293B] flex items-center justify-between gap-3 shrink-0">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9A7AF1]">Edit before export · {periodLabel}</div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#9A7AF1]">Edit before export · {reportPeriodLabel}</div>
                 <h3 className="font-display text-base font-bold text-[#0F172A]">Prepare report</h3>
               </div>
               <button type="button" onClick={() => setDraft(null)} aria-label="Close report editor" className="p-1.5 bg-white border-2 border-[#1E293B] rounded-[4px] hover:bg-[#ECE6FD] cursor-pointer"><X className="w-4 h-4" /></button>

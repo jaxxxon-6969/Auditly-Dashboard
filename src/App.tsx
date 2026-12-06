@@ -387,7 +387,7 @@ export default function App() {
         id: `act-${Date.now()}`,
         title,
         detail,
-        timestamp: 'Just now',
+        timestamp: new Date().toISOString(),
         category,
       },
       ...prev,
@@ -885,13 +885,13 @@ export default function App() {
               <ReportsPage
                 records={currentRecords}
                 candidates={manualCandidates}
-                periodLabel={currentPeriodLabel}
                 settings={settings}
+                activities={activities}
                 uploadedDocs={currentDocs}
-                onReportExported={(title, fmt) => {
+                onReportExported={(title, fmt, reportPeriod) => {
                   pushActivity(
                     `${fmt} Report Exported`,
-                    `${title} (${currentPeriodLabel})`,
+                    `${title} (${reportPeriod})`,
                     'report'
                   );
                   showToast(`${title} (${fmt}) ready`);
