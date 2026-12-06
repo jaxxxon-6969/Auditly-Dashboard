@@ -1673,9 +1673,12 @@ export function classifyRecordWithSettings(
   let status: VerificationStatus = 'Matched';
   let flagReason = rec.flagReason;
   const normalizedEsicReason = (rec.esicReason ?? '').toLowerCase();
+  const esicZeroNotDue =
+    flags.hasEsic && rec.excelIP === 0 && rec.esicIP === null;
   const esicCoverageNeedsReview =
-    /out of coverage|doesnt belong|does not belong/.test(normalizedEsicReason) ||
-    ((/no work|left service|on leave/.test(normalizedEsicReason)) && (rec.excelIP ?? 0) > 0);
+    !esicZeroNotDue &&
+    (/out of coverage|doesnt belong|does not belong/.test(normalizedEsicReason) ||
+      ((/no work|left service|on leave/.test(normalizedEsicReason)) && (rec.excelIP ?? 0) > 0));
 
   // 1. Blank IP handling (never coerce blank to 0; only flag when PDF reports positive IP contribution)
   if (
@@ -1840,13 +1843,18 @@ export function reconcileAuditData(params: {
         if (bestIdx !== -1 && bestSim >= Math.min(68, settings.fuzzyNameThreshold - 5)) {
           epfMatch = epfRows[bestIdx];
           matchedEpfIdx.add(bestIdx);
-          epfConf = !ex.uan && bestSim >= 95 ? 90 : bestSim;
+          const exactEpfNameMatch =
+            normalizePersonName(ex.name) === normalizePersonName(epfMatch.name);
+          epfConf = !ex.uan && bestSim >= 95 && !exactEpfNameMatch ? 90 : bestSim;
           const reason = !ex.uan
             ? `Excel UAN is blank; matched "${epfMatch.name}" in EPF ECR (${epfConf}% similarity).`
             : `UAN mismatch or variation; fuzzy matched "${epfMatch.name}" (${epfConf}% similarity).`;
           epfNote = reason;
 
-          if (epfConf < 98 || (!ex.uan && settings.strictUanMatching)) {
+          if (
+            epfConf < 98 ||
+            (!exactEpfNameMatch && !ex.uan && settings.strictUanMatching)
+          ) {
             manualCandidates.push({
               id: `mr-epf-${i + 1}`,
               employeeRecordId: recId,
@@ -1920,13 +1928,18 @@ export function reconcileAuditData(params: {
           if (!isZeroNoWorkNoise) {
             esicMatch = candidateEsic;
             matchedEsicIdx.add(bestIdx);
-            esicConf = !ex.ipNumber && bestSim >= 95 ? 90 : bestSim;
+            const exactEsicNameMatch =
+              normalizePersonName(ex.name) === normalizePersonName(esicMatch.name);
+            esicConf = !ex.ipNumber && bestSim >= 95 && !exactEsicNameMatch ? 90 : bestSim;
             const reason = !ex.ipNumber
               ? `Excel IP number is blank; matched "${esicMatch.name}" in ESIC IP (${esicConf}% similarity).`
               : `IP number mismatch or variation; fuzzy matched "${esicMatch.name}" (${esicConf}% similarity).`;
             esicNote = reason;
 
-            if (esicConf < 98 || (!ex.ipNumber && settings.strictUanMatching)) {
+            if (
+              esicConf < 98 ||
+              (!exactEsicNameMatch && !ex.ipNumber && settings.strictUanMatching)
+            ) {
               manualCandidates.push({
                 id: `mr-esic-${i + 1}`,
                 employeeRecordId: recId,
@@ -1953,7 +1966,12 @@ export function reconcileAuditData(params: {
     const sourceNotesParts = [
       `Excel ${ex.worksheetName ? `Sheet "${ex.worksheetName}" ` : ''}Row #${ex.rowIndex}`,
       epfNote || (hasEpf ? 'Not matched in EPF ECR' : null),
-      esicNote || (hasEsic ? 'Not matched in ESIC IP' : null),
+      esicNote ||
+        (hasEsic
+          ? ex.excelIP === 0
+            ? 'No ESIC payment due (Excel IP amount is ₹0).'
+            : 'Not matched in ESIC IP'
+          : null),
       esicMatch?.reason ? `ESIC reason: ${esicMatch.reason}` : null,
     ].filter(Boolean);
 
@@ -1973,7 +1991,11 @@ export function reconcileAuditData(params: {
       excelEE: ex.excelEE,
       epfEE: epfMatch ? epfMatch.epfEE : null,
       excelIP: ex.excelIP,
-      esicIP: esicMatch ? esicMatch.esicIP : null,
+      esicIP: esicMatch
+        ? esicMatch.esicIP
+        : hasEsic && ex.excelIP === 0
+          ? 0
+          : null,
       esicReason: esicMatch?.reason ?? null,
       status: 'Matched',
       flagReason: overallConf < 100 ? epfNote || esicNote : '',
