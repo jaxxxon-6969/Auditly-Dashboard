@@ -350,7 +350,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="grid grid-cols-12 gap-2.5 items-center">
             <div className="col-span-7 space-y-1.5">
               <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-bold text-[#0F172A] whitespace-nowrap">EPF EE</span>
+                <span className="font-bold text-[#0F172A] whitespace-nowrap">Excel PF / PDF PF</span>
                 <span className="font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                   {stats.total
                     ? `${formatINR(stats.excelEETotal)} / ${formatINR(stats.epfEETotal)}`
@@ -361,7 +361,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </span>
               </div>
               <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-bold text-[#0F172A] whitespace-nowrap">ESIC IP</span>
+                <span className="font-bold text-[#0F172A] whitespace-nowrap">Excel IP / PDF IP</span>
                 <span className="font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                   {stats.total
                     ? `${formatINR(stats.excelIPTotal)} / ${formatINR(stats.esicIPTotal)}`
