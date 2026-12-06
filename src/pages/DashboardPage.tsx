@@ -30,7 +30,8 @@ import { formatDiffINR, formatINR } from '../utils/formatters';
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
   currentMonthLabel: string;
-  differenceThreshold: number;
+  pfDifferenceThreshold: number;
+  ipDifferenceThreshold: number;
   showDemoBanner: boolean;
   isRealData?: boolean;
   readOnly?: boolean;
@@ -42,7 +43,8 @@ interface DashboardPageProps {
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
   currentMonthLabel,
-  differenceThreshold,
+  pfDifferenceThreshold,
+  ipDifferenceThreshold,
   showDemoBanner,
   isRealData = false,
   readOnly = false,
@@ -490,8 +492,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {visibleRecords.slice(0, 120).map((rec) => {
                 const eeDiff = formatDiffINR(rec.excelEE, rec.epfEE);
                 const ipDiff = formatDiffINR(rec.excelIP, rec.esicIP);
-                const eeOverThreshold = rec.excelEE !== null && rec.epfEE !== null && Math.abs(rec.excelEE - rec.epfEE) > differenceThreshold;
-                const ipOverThreshold = rec.excelIP !== null && rec.esicIP !== null && Math.abs(rec.excelIP - rec.esicIP) > differenceThreshold;
+                const eeOverThreshold = rec.excelEE !== null && rec.epfEE !== null && Math.abs(rec.excelEE - rec.epfEE) > pfDifferenceThreshold;
+                const ipOverThreshold = rec.excelIP !== null && rec.esicIP !== null && Math.abs(rec.excelIP - rec.esicIP) > ipDifferenceThreshold;
 
                 return (
                   <tr

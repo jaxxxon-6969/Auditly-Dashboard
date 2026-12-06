@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
@@ -23,6 +23,7 @@ import {
 import type {
   AuditSettings,
   EmployeeAuditRecord,
+  UploadParseDiagnostics,
   UploadedDocState,
 } from './src/types/audit.ts';
 import {
@@ -75,9 +76,19 @@ interface AuditRequest extends Request {
 
 const DEFAULT_SETTINGS: AuditSettings = {
   differenceThreshold: 0,
+  pfDifferenceThreshold: 0,
+  ipDifferenceThreshold: 0,
   fuzzyNameThreshold: 75,
   strictUanMatching: true,
   flagBlankIpAsReview: true,
+  zeroContributionMissingPdfAsMatched: true,
+  warnDuplicateUploads: true,
+  warnPeriodMismatch: true,
+  uploadLargeFileWarningMb: 10,
+  requireParsedRowsBeforeVerification: true,
+  requireWarningAcknowledgement: true,
+  requireHeadingConfirmationBeforeVerification: true,
+  requireReviewerForSignOff: true,
   compactTableRows: false,
   showDemoBanner: false,
   currencyCode: 'INR',
@@ -93,6 +104,16 @@ const DEFAULT_SETTINGS: AuditSettings = {
   reportIncludeSources: true,
   reportIncludeRecommendations: true,
   unresolvedReportPolicy: 'confirm',
+};
+
+const normalizeAuditSettings = (saved?: Partial<AuditSettings> | null): AuditSettings => {
+  const legacyThreshold = saved?.differenceThreshold ?? DEFAULT_SETTINGS.differenceThreshold;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    pfDifferenceThreshold: saved?.pfDifferenceThreshold ?? legacyThreshold,
+    ipDifferenceThreshold: saved?.ipDifferenceThreshold ?? legacyThreshold,
+  };
 };
 
 function formatFileBytes(bytes: number): string {
@@ -479,7 +500,7 @@ async function startServer() {
       let settings: AuditSettings = DEFAULT_SETTINGS;
       if (req.body?.settings) {
         try {
-          settings = { ...DEFAULT_SETTINGS, ...JSON.parse(String(req.body.settings)) };
+          settings = normalizeAuditSettings(JSON.parse(String(req.body.settings)));
         } catch {
           // ignore malformed settings JSON
         }
@@ -499,37 +520,64 @@ async function startServer() {
       const fileName = req.file.originalname;
       let recordCount = 0;
       let warnings: string[] = [];
+      let parseDiagnostics: UploadParseDiagnostics | undefined;
 
       if (slot === 'excel') {
         const result = parseAttendanceExcel(buffer, fileName);
         ws.excelRows = result.rows;
         recordCount = result.rows.length;
         warnings = result.warnings;
+        parseDiagnostics = result.diagnostics;
       } else if (slot === 'epf') {
         const result = await parseEpfEcrPdf(buffer);
         ws.epfRows = result.rows;
         recordCount = result.rows.length;
         warnings = result.warnings;
+        parseDiagnostics = { pdf: result.diagnostics };
       } else {
         const result = await parseEsicIpPdf(buffer);
         ws.esicRows = result.rows;
         recordCount = result.rows.length;
         warnings = result.warnings;
+        parseDiagnostics = { pdf: result.diagnostics };
       }
 
-      const detectedPeriodLabel =
-        slot === 'excel' ? detectPayrollPeriod(buffer, fileName) : null;
+      const detectedPeriodLabel = detectPayrollPeriod(buffer, fileName);
+      if (settings.warnPeriodMismatch && detectedPeriodLabel) {
+        const selectedPeriod = periodId.match(/^([a-z]{3})-(20\d{2})$/i);
+        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const selectedMonthIndex = selectedPeriod ? monthNames.indexOf(selectedPeriod[1].toLowerCase()) : -1;
+        const expectedLabel = selectedPeriod
+          ? selectedMonthIndex >= 0
+            ? `${new Intl.DateTimeFormat('en', { month: 'long' }).format(new Date(Number(selectedPeriod[2]), selectedMonthIndex, 1))} ${selectedPeriod[2]}`
+            : periodId.replace(/[-_]/g, ' ')
+          : periodId.replace(/[-_]/g, ' ');
+        if (detectedPeriodLabel.toLowerCase() !== expectedLabel.toLowerCase()) {
+          warnings.push(`Period mismatch: file indicates ${detectedPeriodLabel}, but the selected workspace is ${expectedLabel}.`);
+        }
+      }
+      const contentHash = createHash('sha256').update(buffer).digest('hex');
+      if (settings.warnDuplicateUploads) {
+        const duplicate = Object.entries(ws.docs).find(([otherSlot, document]) =>
+          otherSlot !== slot && document?.contentHash === contentHash
+        );
+        if (duplicate) {
+          const slotLabel = duplicate[0] === 'epf' ? 'EPF PDF' : duplicate[0] === 'esic' ? 'ESIC PDF' : 'payroll register';
+          warnings.push(`Duplicate file content matches the uploaded ${slotLabel} (${duplicate[1]?.fileName ?? 'file'}). Check that the correct document is in each slot.`);
+        }
+      }
       const docState: UploadedDocState = {
         fileName,
         ...(detectedPeriodLabel ? { periodLabel: detectedPeriodLabel } : {}),
+        ...(parseDiagnostics ? { parseDiagnostics } : {}),
         fileSizeLabel: formatFileBytes(req.file.size),
         uploadedAt: `Today, ${formatNowTime()}`,
         recordCount,
         status: 'Loaded',
         isDemoSample: false,
+        contentHash,
       };
       ws.docs[slot] = docState;
-      await saveWorkspace(clientId, periodId, ws);
 
       // Immediately reconcile whatever documents are currently uploaded in this workspace
       const hasExcel = Boolean(ws.docs.excel);
@@ -540,6 +588,9 @@ async function startServer() {
         const epfOverlapWarning = getEpfUanOverlapWarning(ws.excelRows, ws.epfRows);
         if (epfOverlapWarning) warnings.push(epfOverlapWarning);
       }
+
+      docState.warnings = [...new Set(warnings)];
+      await saveWorkspace(clientId, periodId, ws);
 
       const reconciled = reconcileAuditData({
         excelRows: ws.excelRows,
@@ -575,6 +626,7 @@ async function startServer() {
     }
     const slot = req.params.slot as 'excel' | 'epf' | 'esic';
     const periodId = String(req.query?.periodId ?? 'oct-2026');
+    const settings = normalizeAuditSettings(req.body?.settings);
     if (!['excel', 'epf', 'esic'].includes(slot)) {
       return res.status(400).json({ error: 'Invalid slot.' });
     }
@@ -598,7 +650,7 @@ async function startServer() {
             excelRows: ws.excelRows,
             epfRows: ws.epfRows,
             esicRows: ws.esicRows,
-            settings: DEFAULT_SETTINGS,
+            settings,
             hasExcel,
             hasEpf,
             hasEsic,
@@ -617,13 +669,25 @@ async function startServer() {
   app.post('/api/audit/verify', asyncRoute(async (request, res) => {
     const req = request as AuditRequest;
     const periodId = String(req.body?.periodId ?? 'oct-2026');
-    const settings: AuditSettings = {
-      ...DEFAULT_SETTINGS,
-      ...(req.body?.settings ?? {}),
-    };
+    const settings = normalizeAuditSettings(req.body?.settings);
     const clientId = await getClientIdForRequest(req, res);
     if (!clientId) return;
     const ws = await getWorkspace(clientId, periodId);
+
+    const uploadedDocs = Object.values(ws.docs).filter((doc): doc is UploadedDocState => Boolean(doc));
+    if (settings.requireParsedRowsBeforeVerification) {
+      const emptyDoc = uploadedDocs.find((doc) => doc.recordCount === 0);
+      if (emptyDoc) {
+        return res.status(400).json({ error: `${emptyDoc.fileName} has no parsed rows. Replace or remove it before verification.` });
+      }
+    }
+    if (settings.requireWarningAcknowledgement && uploadedDocs.some((doc) => (doc.warnings?.length ?? 0) > 0) && req.body?.acknowledgements?.warningsReviewed !== true) {
+      return res.status(400).json({ error: 'Review and acknowledge document warnings before verification.' });
+    }
+    const hasHeadingDiagnostics = uploadedDocs.some((doc) => Boolean(doc.parseDiagnostics?.sheets?.length || doc.parseDiagnostics?.pdf));
+    if (settings.requireHeadingConfirmationBeforeVerification && hasHeadingDiagnostics && req.body?.acknowledgements?.headingsReviewed !== true) {
+      return res.status(400).json({ error: 'Review detected contribution headings and sample values before verification.' });
+    }
 
     const hasExcel = Boolean(ws.docs.excel);
     const hasEpf = Boolean(ws.docs.epf);
@@ -660,10 +724,7 @@ async function startServer() {
   app.post('/api/audit/recompute', asyncRoute(async (request, res) => {
     const req = request as AuditRequest;
     const periodId = String(req.body?.periodId ?? 'oct-2026');
-    const settings: AuditSettings = {
-      ...DEFAULT_SETTINGS,
-      ...(req.body?.settings ?? {}),
-    };
+    const settings = normalizeAuditSettings(req.body?.settings);
     const clientRecords = Array.isArray(req.body?.records)
       ? (req.body.records as EmployeeAuditRecord[])
       : null;

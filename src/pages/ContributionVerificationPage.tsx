@@ -17,7 +17,8 @@ interface ContributionVerificationPageProps {
   selectedEmployeeId: string | null;
   onSelectEmployee: (id: string) => void;
   globalSearch: string;
-  differenceThreshold: number;
+  pfDifferenceThreshold: number;
+  ipDifferenceThreshold: number;
   compactRows: boolean;
   onUpdateStatus: (recordId: string, newStatus: VerificationStatus) => void;
   onGoToManualReview: () => void;
@@ -43,7 +44,8 @@ export const ContributionVerificationPage: React.FC<
   selectedEmployeeId,
   onSelectEmployee,
   globalSearch,
-  differenceThreshold,
+  pfDifferenceThreshold,
+  ipDifferenceThreshold,
   compactRows,
   onUpdateStatus,
   onGoToManualReview,
@@ -141,10 +143,10 @@ export const ContributionVerificationPage: React.FC<
           <button
             type="button"
             onClick={() => { if (!readOnly) onGoToSettings?.(); }}
-            title="Adjust difference threshold in Settings"
+            title="Adjust PF and IP difference limits in Settings"
             className={`px-2 py-0.5 bg-[#F7F3F0] border border-[#1E293B] rounded-[3px] text-[10.5px] font-mono font-semibold text-[#0F172A] whitespace-nowrap ${readOnly ? 'cursor-default' : 'hover:bg-[#ECE6FD] cursor-pointer'}`}
           >
-            Threshold: {formatINR(differenceThreshold)}
+            PF {formatINR(pfDifferenceThreshold)} · IP {formatINR(ipDifferenceThreshold)}
           </button>
         </div>
       </div>

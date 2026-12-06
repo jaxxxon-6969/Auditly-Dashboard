@@ -6,6 +6,7 @@ import type {
   AuditSettings,
   EmployeeAuditRecord,
   ManualMatchCandidate,
+  UploadParseDiagnostics,
   VerificationStatus,
 } from '../src/types/audit.ts';
 
@@ -526,7 +527,7 @@ export function detectPayrollPeriod(buffer: Buffer, fileName: string): string | 
 export function parseAttendanceExcel(
   buffer: Buffer,
   fileName: string
-): { rows: ExcelEmployeeRow[]; warnings: string[] } {
+): { rows: ExcelEmployeeRow[]; warnings: string[]; diagnostics?: UploadParseDiagnostics } {
   const warnings: string[] = [];
   let workbook: XLSX.WorkBook;
 
@@ -592,6 +593,7 @@ export function parseAttendanceExcel(
     if (sheetsToParse.length > 0) {
       const combinedRows: ExcelEmployeeRow[] = [];
       const combinedWarnings: string[] = [];
+      const combinedSheets: UploadParseDiagnostics['sheets'] = [];
 
       for (const sheetName of sheetsToParse) {
         const sourceSheet = workbook.Sheets[sheetName];
@@ -609,6 +611,7 @@ export function parseAttendanceExcel(
           ...result.rows.map((row) => ({ ...row, worksheetName: sheetName }))
         );
         combinedWarnings.push(...result.warnings);
+        if (result.diagnostics) combinedSheets.push(...result.diagnostics.sheets);
       }
 
       if (combinedRows.length > 0) {
@@ -631,6 +634,7 @@ export function parseAttendanceExcel(
         return {
           rows: combinedRows,
           warnings: [...new Set(combinedWarnings)],
+          ...(combinedSheets.length ? { diagnostics: { sheets: combinedSheets } } : {}),
         };
       }
     }
@@ -638,6 +642,7 @@ export function parseAttendanceExcel(
 
   let bestRows: unknown[][] = [];
   let bestSheet: XLSX.WorkSheet | undefined;
+  let bestSheetName = '';
   let headerIdx = 0;
   let bestSheetScore = -Infinity;
 
@@ -656,6 +661,7 @@ export function parseAttendanceExcel(
       bestSheetScore = evaluated.score;
       bestRows = grid;
       bestSheet = sheet;
+      bestSheetName = sheetName;
       headerIdx = evaluated.headerIdx;
     }
   }
@@ -826,6 +832,19 @@ export function parseAttendanceExcel(
     [/deduction|contrib|share|ee|er|ip/]
   );
 
+  const headerLabel = (columnIndex: number): string | null =>
+    columnIndex >= 0 ? combinedHeaders[columnIndex] || `Column ${columnIndex + 1}` : null;
+  const columnDiagnostics: UploadParseDiagnostics['sheets'][number]['columns'] = {
+    employeeName: headerLabel(nameCol),
+    employeeCode: headerLabel(empCodeCol),
+    uan: headerLabel(uanCol),
+    ipNumber: headerLabel(ipNumberCol),
+    pfEmployeeContribution: headerLabel(excelEECol),
+    esicEmployeeContribution: headerLabel(excelIPCol),
+    department: headerLabel(deptCol),
+    location: headerLabel(locationCol),
+  };
+
   // Prefer semantic contribution headings. When those are absent, use only the
   // established left-to-right positions inside an explicitly identified Employee group.
   // Never infer columns from the values themselves or include an Employer group.
@@ -834,7 +853,13 @@ export function parseAttendanceExcel(
     warnings.push(
       'Could not find an "Employee Name" column automatically. Ensure the Excel header row includes Employee Name or Names.'
     );
-    return { rows: [], warnings };
+    return {
+      rows: [],
+      warnings,
+      diagnostics: {
+        sheets: [{ sheetName: bestSheetName || fileName, columns: columnDiagnostics, sampleRows: [] }],
+      },
+    };
   }
 
   const parsed: ExcelEmployeeRow[] = [];
@@ -901,7 +926,22 @@ export function parseAttendanceExcel(
     }
   }
 
-  return { rows: parsed, warnings };
+  return {
+    rows: parsed,
+    warnings,
+    diagnostics: {
+      sheets: [{
+        sheetName: bestSheetName || fileName,
+        columns: columnDiagnostics,
+        sampleRows: parsed.slice(0, 3).map((row) => ({
+          employee: row.name,
+          empCode: row.empCode,
+          pf: row.excelEE,
+          ip: row.excelIP,
+        })),
+      }],
+    },
+  };
 }
 
 /**
@@ -1015,13 +1055,14 @@ function findPdfColumnBounds(
  */
 export async function parseEpfEcrPdf(
   buffer: Buffer
-): Promise<{ rows: EpfEcrRow[]; warnings: string[] }> {
+): Promise<{ rows: EpfEcrRow[]; warnings: string[]; diagnostics: NonNullable<UploadParseDiagnostics['pdf']> }> {
   const warnings: string[] = [];
   const pages = await extractPdfPageTokens(buffer);
   if (pages.length === 0) {
     return {
       rows: [],
       warnings: ['No readable text found in EPF ECR PDF (scanned image PDFs require OCR).'],
+      diagnostics: { contributionHeading: null, identifierHeading: 'UAN', sampleRows: [] },
     };
   }
 
@@ -1034,6 +1075,7 @@ export async function parseEpfEcrPdf(
   let epfWagesColX: number | null = null;
   let eeColX: number | null = null;
   let eeColumnBounds: [number, number] | null = null;
+  let eeHeadingLabel: string | null = null;
   let eeHeadingAmbiguous = false;
   const eeColumnByPage = new Map<number, { x: number; bounds: [number, number] | null }>();
   const standardPfSiblingHeaderRx = /^(uan|ecr|repository|gross|epf|eps|edli|ee|er|refunds?|ncp|days|share|employee|employer|contribution|wages|total)$/i;
@@ -1054,6 +1096,7 @@ export async function parseEpfEcrPdf(
         warnings.push('Multiple EE contribution headings were found in the PF ECR PDF. PF amounts were left blank for manual review.');
       } else if (eeHeaders.length > 0) {
         const eeHeader = eeHeaders[0];
+        eeHeadingLabel = eeHeader.str.trim();
         eeColX = eeHeader.x;
         eeColumnBounds = findPdfColumnBounds(pg.tokens, eeHeader.x, eeHeader.y, pg.width, standardPfSiblingHeaderRx);
         eeColumnByPage.set(pages.indexOf(pg), { x: eeHeader.x, bounds: eeColumnBounds });
@@ -1078,6 +1121,7 @@ export async function parseEpfEcrPdf(
         warnings.push('Multiple employee contribution headings were found in the PF PDF. PF amounts were left blank for manual review.');
       } else if (eeHeaders.length > 0) {
         const eeHeader = eeHeaders[0];
+        eeHeadingLabel = eeHeader.str.trim();
         eeColX = eeHeader.x;
         eeColumnBounds = findPdfColumnBounds(pg.tokens, eeHeader.x, eeHeader.y, pg.width, customPfSiblingHeaderRx);
         eeColumnByPage.set(pages.indexOf(pg), { x: eeHeader.x, bounds: eeColumnBounds });
@@ -1319,7 +1363,15 @@ export async function parseEpfEcrPdf(
     warnings.push('The EE heading was found, but its numeric column could not be isolated from neighboring headings. PF amounts were left blank for manual review.');
   }
 
-  return { rows: parsed, warnings };
+  return {
+    rows: parsed,
+    warnings,
+    diagnostics: {
+      contributionHeading: eeHeadingAmbiguous ? null : eeHeadingLabel,
+      identifierHeading: 'UAN',
+      sampleRows: parsed.slice(0, 3).map((row) => ({ employee: row.name, identifier: row.uan, amount: row.epfEE })),
+    },
+  };
 }
 
 /**
@@ -1329,13 +1381,14 @@ export async function parseEpfEcrPdf(
  */
 export async function parseEsicIpPdf(
   buffer: Buffer
-): Promise<{ rows: EsicIpRow[]; warnings: string[] }> {
+): Promise<{ rows: EsicIpRow[]; warnings: string[]; diagnostics: NonNullable<UploadParseDiagnostics['pdf']> }> {
   const warnings: string[] = [];
   const pages = await extractPdfPageTokens(buffer);
   if (pages.length === 0) {
     return {
       rows: [],
       warnings: ['No readable text found in ESIC IP PDF (scanned image PDFs require OCR).'],
+      diagnostics: { contributionHeading: null, identifierHeading: 'IP Number', sampleRows: [] },
     };
   }
 
@@ -1344,6 +1397,7 @@ export async function parseEsicIpPdf(
   let daysHeaderX: number | null = null;
   let wagesHeaderX: number | null = null;
   let ipContribHeaderX: number | null = null;
+  let ipContributionHeadingLabel: string | null = null;
   let reasonHeaderX: number | null = null;
   let ipContribHeadingAmbiguous = false;
 
@@ -1394,6 +1448,7 @@ export async function parseEsicIpPdf(
         warnings.push('Multiple IP contribution headings were found in the ESIC PDF. IP amounts were left blank for manual review.');
       } else if (distinctContributionXs.length === 1 && ipContribHeaderX === null) {
         ipContribHeaderX = distinctContributionXs[0];
+        ipContributionHeadingLabel = 'IP Contribution';
       }
     }
 
@@ -1640,18 +1695,28 @@ export async function parseEsicIpPdf(
     warnings.push('Could not identify an IP Contribution heading in the ESIC PDF. IP amounts were left blank for manual review.');
   }
 
-  return { rows: parsed, warnings };
+  return {
+    rows: parsed,
+    warnings,
+    diagnostics: {
+      contributionHeading: ipContribHeadingAmbiguous ? null : ipContributionHeadingLabel,
+      identifierHeading: 'IP Number',
+      sampleRows: parsed.slice(0, 3).map((row) => ({ employee: row.name, identifier: row.ipNumber, amount: row.esicIP })),
+    },
+  };
 }
 
 /**
  * Classifies a single EmployeeAuditRecord against current AuditSettings
- * (differenceThreshold, fuzzyNameThreshold, strictUanMatching, flagBlankIpAsReview).
+ * (PF/IP thresholds, fuzzyNameThreshold, strictUanMatching, flagBlankIpAsReview).
  */
 export function classifyRecordWithSettings(
   rec: EmployeeAuditRecord,
   settings: AuditSettings,
   flags: { hasEpf: boolean; hasEsic: boolean }
 ): EmployeeAuditRecord {
+  const pfThreshold = settings.pfDifferenceThreshold ?? settings.differenceThreshold;
+  const ipThreshold = settings.ipDifferenceThreshold ?? settings.differenceThreshold;
   if (
     rec.flagReason.startsWith('Manually approved match') &&
     rec.matchConfidence === 100
@@ -1660,7 +1725,7 @@ export function classifyRecordWithSettings(
       rec.excelEE !== null && rec.epfEE !== null ? Math.abs(rec.excelEE - rec.epfEE) : 0;
     const ipDiff =
       rec.excelIP !== null && rec.esicIP !== null ? Math.abs(rec.excelIP - rec.esicIP) : 0;
-    if (eeDiff <= settings.differenceThreshold && ipDiff <= settings.differenceThreshold) {
+    if (eeDiff <= pfThreshold && ipDiff <= ipThreshold) {
       return { ...rec, status: 'Matched' };
     }
   }
@@ -1675,13 +1740,21 @@ export function classifyRecordWithSettings(
   const normalizedEsicReason = (rec.esicReason ?? '').toLowerCase();
   const esicZeroNotDue =
     flags.hasEsic && rec.excelIP === 0 && rec.esicIP === null;
+  const pfZeroNotDue =
+    flags.hasEpf && rec.excelEE === 0 && rec.epfEE === null;
+  const zeroAmountMissingPdf = esicZeroNotDue || pfZeroNotDue;
   const esicCoverageNeedsReview =
     !esicZeroNotDue &&
     (/out of coverage|doesnt belong|does not belong/.test(normalizedEsicReason) ||
       ((/no work|left service|on leave/.test(normalizedEsicReason)) && (rec.excelIP ?? 0) > 0));
 
-  // 1. Blank IP handling (never coerce blank to 0; only flag when PDF reports positive IP contribution)
-  if (
+  // 1. Keep the explicit zero-contribution/no-payment rule visible and configurable.
+  if (zeroAmountMissingPdf && !settings.zeroContributionMissingPdfAsMatched) {
+    status = 'Needs Review';
+    flagReason = 'Excel contribution is ₹0 and the employee is absent from the statutory PDF. Confirm that no payment was due.';
+  }
+  // 2. Blank IP handling (never coerce blank to 0; only flag when PDF reports positive IP contribution)
+  else if (
     settings.flagBlankIpAsReview &&
     rec.excelIP === null &&
     rec.esicIP !== null &&
@@ -1695,7 +1768,7 @@ export function classifyRecordWithSettings(
     status = 'Needs Review';
     flagReason = `ESIC statement reason: ${rec.esicReason}. Excel expected ₹${(rec.excelIP ?? 0).toLocaleString('en-IN')}; PDF records ₹${(rec.esicIP ?? 0).toLocaleString('en-IN')}. Review the coverage status.`;
   }
-  // 2. Fuzzy / uncertain identity match
+  // 3. Fuzzy / uncertain identity match
   else if (
     rec.matchConfidence < 100 &&
     (rec.matchConfidence < settings.fuzzyNameThreshold ||
@@ -1710,7 +1783,7 @@ export function classifyRecordWithSettings(
       flagReason = `Uncertain identity / unmapped ID (${rec.matchConfidence}% name similarity); queued for manual verification.`;
     }
   }
-  // 3. Missing from uploaded EPF or ESIC PDFs
+  // 4. Missing from uploaded EPF or ESIC PDFs
   else if (
     (flags.hasEpf && rec.excelEE !== null && rec.excelEE > 0 && rec.epfEE === null) ||
     (flags.hasEsic && rec.excelIP !== null && rec.excelIP > 0 && rec.esicIP === null) ||
@@ -1726,44 +1799,44 @@ export function classifyRecordWithSettings(
       flagReason = `Employee present in Excel (₹${(rec.excelIP ?? 0).toLocaleString('en-IN')} IP), but missing from uploaded ESIC IP PDF.`;
     }
   }
-  // 4. Excel EE blank when EPF PDF has positive contribution
+  // 5. Excel EE blank when EPF PDF has positive contribution
   else if (rec.excelEE === null && rec.epfEE !== null && rec.epfEE > 0) {
     status = 'Needs Review';
     flagReason = `Excel EE cell is blank while EPF ECR PDF reports ₹${rec.epfEE.toLocaleString('en-IN')}.`;
   }
-  // 5. No PDFs uploaded yet — scanned from Excel only
+  // 6. No PDFs uploaded yet — scanned from Excel only
   else if (!flags.hasEpf && !flags.hasEsic) {
     status = rec.excelIP === null && settings.flagBlankIpAsReview ? 'Blank IP' : 'Needs Review';
     flagReason =
       'Scanned from Attendance / Salary Excel. Upload EPF ECR and/or ESIC IP PDFs to verify statutory contributions.';
   }
-  // 6. Numeric difference threshold check
+  // 7. Numeric difference threshold check
   else if (
-    (eeDiff !== null && eeDiff > settings.differenceThreshold) ||
-    (ipDiff !== null && ipDiff > settings.differenceThreshold)
+    (eeDiff !== null && eeDiff > pfThreshold) ||
+    (ipDiff !== null && ipDiff > ipThreshold)
   ) {
     status = 'Mismatch';
     const parts: string[] = [];
-    if (eeDiff !== null && eeDiff > settings.differenceThreshold) {
+    if (eeDiff !== null && eeDiff > pfThreshold) {
       parts.push(
-        `EPF EE variance of ₹${eeDiff.toLocaleString('en-IN')} (Excel ₹${rec.excelEE!.toLocaleString('en-IN')} vs PDF ₹${rec.epfEE!.toLocaleString('en-IN')})`
+        `PF variance of ₹${eeDiff.toLocaleString('en-IN')} (Excel ₹${rec.excelEE!.toLocaleString('en-IN')} vs PDF ₹${rec.epfEE!.toLocaleString('en-IN')}, limit ₹${pfThreshold.toLocaleString('en-IN')})`
       );
     }
-    if (ipDiff !== null && ipDiff > settings.differenceThreshold) {
+    if (ipDiff !== null && ipDiff > ipThreshold) {
       parts.push(
-        `ESIC IP variance of ₹${ipDiff.toLocaleString('en-IN')} (Excel ₹${rec.excelIP!.toLocaleString('en-IN')} vs PDF ₹${rec.esicIP!.toLocaleString('en-IN')})`
+        `ESIC IP variance of ₹${ipDiff.toLocaleString('en-IN')} (Excel ₹${rec.excelIP!.toLocaleString('en-IN')} vs PDF ₹${rec.esicIP!.toLocaleString('en-IN')}, limit ₹${ipThreshold.toLocaleString('en-IN')})`
       );
     }
-    flagReason = `${parts.join('; ')} — exceeds ₹${settings.differenceThreshold.toLocaleString('en-IN')} threshold.`;
+    flagReason = parts.join('; ');
   }
-  // 7. Matched within threshold
+  // 8. Matched within threshold
   else {
     status = 'Matched';
     const maxVar = Math.max(eeDiff ?? 0, ipDiff ?? 0);
     flagReason =
       maxVar === 0
         ? 'All available contribution fields match with ₹0 variance.'
-        : `Matched within ₹${settings.differenceThreshold.toLocaleString('en-IN')} tolerance (max variance ₹${maxVar.toLocaleString('en-IN')}).`;
+        : `Matched within PF ₹${pfThreshold.toLocaleString('en-IN')} / IP ₹${ipThreshold.toLocaleString('en-IN')} limits (max variance ₹${maxVar.toLocaleString('en-IN')}).`;
   }
 
   return {

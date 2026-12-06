@@ -18,7 +18,7 @@ interface ManualReviewPageProps {
   candidates: ManualMatchCandidate[];
   records: EmployeeAuditRecord[];
   globalSearch: string;
-  onDecision: (candidateId: string, decision: ManualReviewDecision) => void;
+  onDecision: (candidateId: string, decision: ManualReviewDecision, reviewerNote?: string) => void;
   onInspectEmployee: (recordId: string) => void;
 }
 
@@ -31,6 +31,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
 }) => {
   const [filter, setFilter] = useState<'All' | ManualReviewDecision>('Pending');
   const [localSearch, setLocalSearch] = useState('');
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
 
   const effectiveSearch = (localSearch || globalSearch).trim().toLowerCase();
   const needsReviewCount = useMemo(
@@ -205,6 +206,23 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                   <p className="text-[10px] text-[#64748B] leading-snug line-clamp-2">
                     <strong className="text-[#0F172A]">Flag:</strong> {item.reason}
                   </p>
+                  {item.decision !== 'Pending' && (
+                    <p className="text-[9px] text-[#64748B]">
+                      Reviewed by <strong className="text-[#0F172A]">{item.decisionBy || 'Auditor'}</strong>
+                      {item.decidedAt ? ` · ${new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date(item.decidedAt))}` : ''}
+                      {item.reviewerNote ? <span className="block mt-0.5 text-[#334155]">Note: {item.reviewerNote}</span> : null}
+                    </p>
+                  )}
+                  <label className="block text-[9px] font-bold text-[#64748B]">Review note
+                    <textarea
+                      rows={2}
+                      value={reviewNotes[item.id] ?? item.reviewerNote ?? ''}
+                      onChange={(event) => setReviewNotes((previous) => ({ ...previous, [item.id]: event.target.value }))}
+                      readOnly={item.decision !== 'Pending'}
+                      placeholder="Add why this match is approved or rejected..."
+                      className="mt-0.5 w-full resize-y rounded-[3px] border border-[#1E293B] bg-[#FDF9F6] px-2 py-1 text-[10px] font-normal text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#9A7AF1] read-only:bg-[#F7F3F0]"
+                    />
+                  </label>
 
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span
@@ -223,7 +241,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       {item.decision !== 'Pending' && (
                         <button
                           type="button"
-                          onClick={() => onDecision(item.id, 'Pending')}
+                          onClick={() => { setReviewNotes((previous) => ({ ...previous, [item.id]: '' })); onDecision(item.id, 'Pending'); }}
                           title="Reset to Pending"
                           className="p-1 bg-[#F7F3F0] border-2 border-[#1E293B] rounded-[3px] text-[#0F172A] hover:bg-[#ECE6FD] cursor-pointer"
                         >
@@ -233,7 +251,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       <button
                         type="button"
                         disabled={item.decision === 'Rejected'}
-                        onClick={() => onDecision(item.id, 'Rejected')}
+                        onClick={() => onDecision(item.id, 'Rejected', reviewNotes[item.id] ?? item.reviewerNote ?? '')}
                         className={`inline-flex items-center justify-center gap-1 px-1.5 py-0.5 border-2 rounded-[3px] text-[10px] font-bold transition-colors whitespace-nowrap ${
                           item.decision === 'Rejected'
                             ? 'bg-[#F43F5E] border-[#0E0E10] text-[#FFFFFF] opacity-90 cursor-default'
@@ -246,7 +264,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       <button
                         type="button"
                         disabled={item.decision === 'Approved'}
-                        onClick={() => onDecision(item.id, 'Approved')}
+                        onClick={() => onDecision(item.id, 'Approved', reviewNotes[item.id] ?? item.reviewerNote ?? '')}
                         className={`inline-flex items-center justify-center gap-1 px-1.5 py-0.5 border-2 rounded-[3px] text-[10px] font-bold transition-colors whitespace-nowrap ${
                           item.decision === 'Approved'
                             ? 'bg-[#10B981] border-[#0E0E10] text-[#FFFFFF] opacity-90 cursor-default'

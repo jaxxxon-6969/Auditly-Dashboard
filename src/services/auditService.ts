@@ -42,11 +42,12 @@ export async function uploadAuditDocument(
 
 export async function removeAuditDocument(
   slot: 'excel' | 'epf' | 'esic',
-  periodId: string
+  periodId: string,
+  settings?: AuditSettings
 ): Promise<ServerAuditResponse> {
   const res = await apiFetch(
     `/api/audit/upload/${encodeURIComponent(slot)}?periodId=${encodeURIComponent(periodId)}`,
-    { method: 'DELETE' }
+    { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) }
   );
   const data = await res.json();
   if (!res.ok) {
@@ -57,12 +58,13 @@ export async function removeAuditDocument(
 
 export async function runServerVerification(
   periodId: string,
-  settings: AuditSettings
+  settings: AuditSettings,
+  acknowledgements: { warningsReviewed?: boolean; headingsReviewed?: boolean } = {}
 ): Promise<ServerAuditResponse> {
   const res = await apiFetch('/api/audit/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ periodId, settings }),
+    body: JSON.stringify({ periodId, settings, acknowledgements }),
   });
   const data = await res.json();
   if (!res.ok) {

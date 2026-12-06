@@ -44,9 +44,19 @@ import {
 
 const DEFAULT_SETTINGS: AuditSettings = {
   differenceThreshold: 0,
+  pfDifferenceThreshold: 0,
+  ipDifferenceThreshold: 0,
   fuzzyNameThreshold: 75,
   strictUanMatching: true,
   flagBlankIpAsReview: true,
+  zeroContributionMissingPdfAsMatched: true,
+  warnDuplicateUploads: true,
+  warnPeriodMismatch: true,
+  uploadLargeFileWarningMb: 10,
+  requireParsedRowsBeforeVerification: true,
+  requireWarningAcknowledgement: true,
+  requireHeadingConfirmationBeforeVerification: true,
+  requireReviewerForSignOff: true,
   compactTableRows: false,
   showDemoBanner: false,
   currencyCode: 'INR',
@@ -62,6 +72,16 @@ const DEFAULT_SETTINGS: AuditSettings = {
   reportIncludeSources: true,
   reportIncludeRecommendations: true,
   unresolvedReportPolicy: 'confirm',
+};
+
+const normalizeAuditSettings = (saved?: Partial<AuditSettings> | null): AuditSettings => {
+  const legacyThreshold = saved?.differenceThreshold ?? DEFAULT_SETTINGS.differenceThreshold;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    pfDifferenceThreshold: saved?.pfDifferenceThreshold ?? legacyThreshold,
+    ipDifferenceThreshold: saved?.ipDifferenceThreshold ?? legacyThreshold,
+  };
 };
 
 const AUDIT_STATE_STORAGE_KEY = 'challan-audit-pro:latest-workspace:v1';
@@ -158,7 +178,7 @@ export default function App() {
     () => savedInitialState?.activities ?? []
   );
   const [settings, setSettings] = useState<AuditSettings>(
-    () => ({ ...DEFAULT_SETTINGS, ...savedInitialState?.settings })
+    () => normalizeAuditSettings(savedInitialState?.settings)
   );
   const [liveNow, setLiveNow] = useState(() => new Date());
 
@@ -277,7 +297,7 @@ export default function App() {
           setUploadedDocsByPeriod(state.uploadedDocsByPeriod);
           setManualCandidates(state.manualCandidates ?? []);
           setActivities(state.activities ?? []);
-          setSettings({ ...DEFAULT_SETTINGS, ...state.settings });
+          setSettings(normalizeAuditSettings(state.settings));
         } else {
           setSelectedPeriodId('oct-2026');
           setRecordsByPeriod({});
@@ -389,6 +409,7 @@ export default function App() {
         detail,
         timestamp: new Date().toISOString(),
         category,
+        actor: identity?.clientName ?? identity?.email?.split('@')[0]?.replace(/[._-]+/g, ' ') ?? 'Auditor',
       },
       ...prev,
     ]);
@@ -539,10 +560,12 @@ export default function App() {
     notifyMessage?: string
   ) => {
     const matchingChanged =
-      next.differenceThreshold !== settings.differenceThreshold ||
+      next.pfDifferenceThreshold !== settings.pfDifferenceThreshold ||
+      next.ipDifferenceThreshold !== settings.ipDifferenceThreshold ||
       next.fuzzyNameThreshold !== settings.fuzzyNameThreshold ||
       next.strictUanMatching !== settings.strictUanMatching ||
-      next.flagBlankIpAsReview !== settings.flagBlankIpAsReview;
+      next.flagBlankIpAsReview !== settings.flagBlankIpAsReview ||
+      next.zeroContributionMissingPdfAsMatched !== settings.zeroContributionMissingPdfAsMatched;
 
     setSettings(next);
 
@@ -578,7 +601,7 @@ export default function App() {
   const handleResetDefaultSettings = () => {
     handleUpdateSettings(
       DEFAULT_SETTINGS,
-      'Restored default audit settings (₹100 threshold)'
+      'Restored default audit settings (₹0 PF/IP thresholds)'
     );
   };
 
@@ -605,11 +628,21 @@ export default function App() {
 
   const handleManualReviewDecision = (
     candidateId: string,
-    decision: ManualReviewDecision
+    decision: ManualReviewDecision,
+    reviewerNote = ''
   ) => {
     const candidate = manualCandidates.find((c) => c.id === candidateId);
+    const note = reviewerNote.trim();
+    const actor = identity?.clientName ?? identity?.email?.split('@')[0]?.replace(/[._-]+/g, ' ') ?? 'Auditor';
+    const decidedAt = decision === 'Pending' ? undefined : new Date().toISOString();
     setManualCandidates((prev) =>
-      prev.map((c) => (c.id === candidateId ? { ...c, decision } : c))
+      prev.map((c) => (c.id === candidateId ? {
+        ...c,
+        decision,
+        reviewerNote: decision === 'Pending' ? undefined : note || undefined,
+        decisionBy: decision === 'Pending' ? undefined : actor,
+        decidedAt,
+      } : c))
     );
 
     if (candidate) {
@@ -674,7 +707,7 @@ export default function App() {
 
       pushActivity(
         `Match ${decision}`,
-        `${candidate.excelName} ↔ ${candidate.suggestedPdfName}`,
+        `${candidate.excelName} ↔ ${candidate.suggestedPdfName}${note ? ` · Note: ${note}` : ''}`,
         'review'
       );
       showToast(`${candidate.excelName}: Match ${decision}`);
@@ -824,7 +857,8 @@ export default function App() {
               <DashboardPage
                 records={currentRecords}
                 currentMonthLabel={currentMonthYear}
-                differenceThreshold={settings.differenceThreshold}
+                pfDifferenceThreshold={settings.pfDifferenceThreshold}
+                ipDifferenceThreshold={settings.ipDifferenceThreshold}
                 showDemoBanner={settings.showDemoBanner}
                 isRealData={isCurrentPeriodReal}
                 onNavigate={handleNavigate}
@@ -862,7 +896,8 @@ export default function App() {
                 selectedEmployeeId={selectedEmployeeId}
                 onSelectEmployee={setSelectedEmployeeId}
                 globalSearch={globalSearch}
-                differenceThreshold={settings.differenceThreshold}
+                pfDifferenceThreshold={settings.pfDifferenceThreshold}
+                ipDifferenceThreshold={settings.ipDifferenceThreshold}
                 compactRows={settings.compactTableRows}
                 onUpdateStatus={handleUpdateRecordStatus}
                 onGoToManualReview={() => handleNavigate('manual-review')}
@@ -896,6 +931,14 @@ export default function App() {
                   );
                   showToast(`${title} (${fmt}) ready`);
                 }}
+                onReportSignedOff={(title, reportPeriod, reviewer, withExceptions) => {
+                  pushActivity(
+                    'Report Signed Off',
+                    `${title} · ${reportPeriod} · reviewed by ${reviewer}${withExceptions ? ' · ready with exceptions' : ' · ready to share'}`,
+                    'report'
+                  );
+                  showToast(`${title} signed off`);
+                }}
                 readOnly={false}
               />
             )}
@@ -903,6 +946,7 @@ export default function App() {
             {activeRoute === 'settings' && (
               <SettingsPage
                 settings={settings}
+                activities={activities}
                 onUpdateSettings={handleUpdateSettings}
                 onResetDefaults={handleResetDefaultSettings}
               />

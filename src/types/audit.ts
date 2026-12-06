@@ -62,6 +62,9 @@ export interface ManualMatchCandidate {
   decision: ManualReviewDecision;
   excelAmount: number | null;
   pdfAmount: number | null;
+  reviewerNote?: string;
+  decisionBy?: string;
+  decidedAt?: string;
 }
 
 export interface AuditActivityEvent {
@@ -70,6 +73,34 @@ export interface AuditActivityEvent {
   detail: string;
   timestamp: string;
   category: 'upload' | 'verification' | 'review' | 'report';
+  actor?: string;
+}
+
+export interface UploadParseDiagnostics {
+  sheets?: Array<{
+    sheetName: string;
+    columns: {
+      employeeName: string | null;
+      employeeCode: string | null;
+      uan: string | null;
+      ipNumber: string | null;
+      pfEmployeeContribution: string | null;
+      esicEmployeeContribution: string | null;
+      department: string | null;
+      location: string | null;
+    };
+    sampleRows: Array<{
+      employee: string;
+      empCode: string;
+      pf: number | null;
+      ip: number | null;
+    }>;
+  }>;
+  pdf?: {
+    contributionHeading: string | null;
+    identifierHeading: 'UAN' | 'IP Number';
+    sampleRows: Array<{ employee: string; identifier: string | null; amount: number | null }>;
+  };
 }
 
 export interface UploadedDocState {
@@ -80,13 +111,27 @@ export interface UploadedDocState {
   recordCount: number;
   status: 'Loaded' | 'Pending';
   isDemoSample: boolean;
+  warnings?: string[];
+  contentHash?: string;
+  parseDiagnostics?: UploadParseDiagnostics;
 }
 
 export interface AuditSettings {
+  /** Legacy shared threshold retained for older saved workspaces. */
   differenceThreshold: number;
+  pfDifferenceThreshold: number;
+  ipDifferenceThreshold: number;
   fuzzyNameThreshold: number;
   strictUanMatching: boolean;
   flagBlankIpAsReview: boolean;
+  zeroContributionMissingPdfAsMatched: boolean;
+  warnDuplicateUploads: boolean;
+  warnPeriodMismatch: boolean;
+  uploadLargeFileWarningMb: number;
+  requireParsedRowsBeforeVerification: boolean;
+  requireWarningAcknowledgement: boolean;
+  requireHeadingConfirmationBeforeVerification: boolean;
+  requireReviewerForSignOff: boolean;
   compactTableRows: boolean;
   showDemoBanner: boolean;
   currencyCode: 'INR';

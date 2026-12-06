@@ -25,6 +25,7 @@ interface ReportsPageProps {
   activities: AuditActivityEvent[];
   uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
   onReportExported: (reportTitle: string, format: 'CSV' | 'Word' | 'PDF', period: string) => void;
+  onReportSignedOff: (reportTitle: string, period: string, reviewer: string, withExceptions: boolean) => void;
   readOnly?: boolean;
 }
 
@@ -264,15 +265,15 @@ const NeoMonthPicker: React.FC<NeoMonthPickerProps> = ({ value, onChange }) => {
   );
 };
 
-const reportFindingLabels = (record: EmployeeAuditRecord, threshold: number) => {
+const reportFindingLabels = (record: EmployeeAuditRecord, pfThreshold: number, ipThreshold: number) => {
   const findings: string[] = [];
   if (!record.uan?.trim()) findings.push('UAN missing');
   if (!record.ipNumber?.trim()) findings.push('IP missing');
   if (record.uan && record.excelEE !== null && record.excelEE > 0 && record.epfEE === null) findings.push('Not found in PF ECR');
-  if (record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > threshold) findings.push('PF amount difference');
+  if (record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > pfThreshold) findings.push('PF amount difference');
   if ((record.excelIP ?? 0) > 0 && (record.esicIP === null || record.esicIP === 0)) findings.push('ESIC deducted, no payment found');
   if ((record.excelIP ?? 0) > 0 && /no\s*work/i.test(record.esicReason ?? '')) findings.push('ESIC marked No Work');
-  if (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > threshold) findings.push('IP amount difference');
+  if (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > ipThreshold) findings.push('IP amount difference');
   if (!findings.length && record.status !== 'Matched') findings.push(record.status);
   return findings;
 };
@@ -314,6 +315,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   activities,
   uploadedDocs,
   onReportExported,
+  onReportSignedOff,
   readOnly = false,
 }) => {
   const [draft, setDraft] = useState<ReportDraft | null>(null);
@@ -432,11 +434,11 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   const keyFindings = useMemo(() => {
     const query = findingSearch.trim().toLowerCase();
     return filteredRecords
-      .map((record) => ({ record, findings: reportFindingLabels(record, settings.differenceThreshold) }))
+      .map((record) => ({ record, findings: reportFindingLabels(record, settings.pfDifferenceThreshold, settings.ipDifferenceThreshold) }))
       .filter(({ record, findings }) => findings.length > 0 && (
         !query || `${record.name} ${record.empCode} ${record.department} ${findings.join(' ')} ${record.status}`.toLowerCase().includes(query)
       ));
-  }, [filteredRecords, findingSearch, settings.differenceThreshold]);
+  }, [filteredRecords, findingSearch, settings.pfDifferenceThreshold, settings.ipDifferenceThreshold]);
   const recentReportActivity = activities
     .filter((activity) => activity.category === 'report')
     .slice(0, 5);
@@ -503,9 +505,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
 
   const buildRequirementSections = (reportDraft: ReportDraft, reportRecords: EmployeeAuditRecord[]) => {
     const sectionRecords = reportRecords;
-    const threshold = settings.differenceThreshold;
-    const pfVariance = (r: EmployeeAuditRecord) => r.excelEE !== null && r.epfEE !== null && Math.abs(r.excelEE - r.epfEE) > threshold;
-    const esicVariance = (r: EmployeeAuditRecord) => r.excelIP !== null && r.esicIP !== null && Math.abs(r.excelIP - r.esicIP) > threshold;
+    const pfThreshold = settings.pfDifferenceThreshold;
+    const ipThreshold = settings.ipDifferenceThreshold;
+    const pfVariance = (r: EmployeeAuditRecord) => r.excelEE !== null && r.epfEE !== null && Math.abs(r.excelEE - r.epfEE) > pfThreshold;
+    const esicVariance = (r: EmployeeAuditRecord) => r.excelIP !== null && r.esicIP !== null && Math.abs(r.excelIP - r.esicIP) > ipThreshold;
     const table = (title: string, rows: EmployeeAuditRecord[], cells: (r: EmployeeAuditRecord, i: number) => string, headings = 'Employee code|Employee name|UAN|IP number|PF amount|ESIC amount') =>
       `<section class="requirement-section"><h2>${escapeHtml(title)}</h2>${rows.length ? `<table class="audit-table"><thead><tr>${headings.split('|').map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr>${cells(r, i)}</tr>`).join('')}</tbody></table>` : '<p class="empty-state">No employees in this section.</p>'}</section>`;
     const td = (value: unknown) => `<td>${escapeHtml(String(value ?? '—'))}</td>`;
@@ -515,7 +518,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     if (reportDraft.includePfDiscrepancy) parts.push(table('Salary statement and PF ECR discrepancy', sectionRecords.filter(pfVariance), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.epfEE === null ? '—' : formatINR(r.epfEE))}`, 'Employee code|Employee name|UAN|IP number|Excel PF EE|PF ECR EE'));
     if (reportDraft.includeEsicNotPaid) parts.push(table('ESIC deducted but not paid', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && (r.esicIP === null || r.esicIP === 0)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC deducted'));
     if (reportDraft.includeEsicNoWork) parts.push(table('ESIC deducted but challan status is No Work', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && /no\s*work/i.test(r.esicReason ?? '')), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC deducted'));
-    if (reportDraft.includeAboveThreshold) parts.push(table(`PF / ESIC differences above ₹${threshold}`, sectionRecords.filter((r) => pfVariance(r) || esicVariance(r)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(formatDiffINR(r.excelEE, r.epfEE).text)}${td(formatDiffINR(r.excelIP, r.esicIP).text)}`, 'Employee code|Employee name|UAN|IP number|PF difference|ESIC difference'));
+    if (reportDraft.includeAboveThreshold) parts.push(table(`PF / ESIC differences above threshold (PF ₹${pfThreshold}; IP ₹${ipThreshold})`, sectionRecords.filter((r) => pfVariance(r) || esicVariance(r)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(formatDiffINR(r.excelEE, r.epfEE).text)}${td(formatDiffINR(r.excelIP, r.esicIP).text)}`, 'Employee code|Employee name|UAN|IP number|PF difference|ESIC difference'));
     if (reportDraft.includeMissingIdentifiers) {
       const optionalRows = sectionRecords;
       const hasPfNumber = optionalRows.some((r) => r.pfNumber);
@@ -554,17 +557,27 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   };
 
   const draftRecords = draft ? getDraftRecords(draft) : [];
+  const draftRecordIds = new Set(draftRecords.map((record) => record.id));
+  const reportRecordIds = new Set(draft?.report.subset.map((record) => record.id) ?? []);
   const relatedCandidates = draft
     ? candidates.filter((candidate) =>
-        draftRecords.some((record) => record.id === candidate.employeeRecordId)
+        draftRecordIds.has(candidate.employeeRecordId) ||
+        (candidate.decision !== 'Pending' && reportRecordIds.has(candidate.employeeRecordId))
       )
     : [];
   const openRecordCount = draftRecords.filter((record) => record.status !== 'Matched').length;
   const pendingReviewCount = relatedCandidates.filter((candidate) => candidate.decision === 'Pending').length;
   const hasReportData = Boolean(draft?.report.subset.length);
   const isReadyToShare = hasReportData && openRecordCount === 0 && pendingReviewCount === 0;
+  const signOffReviewer = (draft?.reviewedBy || settings.reportReviewedBy).trim();
+  const hasExistingSignOff = Boolean(draft && activities.some((event) =>
+    event.title === 'Report Signed Off' && event.detail.startsWith(`${draft.title} · ${reportPeriodLabel} ·`)
+  ));
+  const canSignOff = Boolean(draft && hasReportData && (isReadyToShare || draft.readyWithExceptions) && (!settings.requireReviewerForSignOff || signOffReviewer));
   const readinessLabel = !hasReportData
     ? 'No data'
+    : hasExistingSignOff
+    ? 'Signed Off'
     : isReadyToShare
     ? 'Ready to Share'
     : draft?.readyWithExceptions
@@ -588,7 +601,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const reviewByEmployee = new Map<string, string[]>();
     relatedCandidates.forEach((candidate) => {
       const current = reviewByEmployee.get(candidate.employeeRecordId) ?? [];
-      current.push(`${candidate.pdfSource}: ${candidate.decision}`);
+      const reviewedAt = candidate.decidedAt ? formatActivityTime(candidate.decidedAt) : '';
+      current.push(`${candidate.pdfSource}: ${candidate.decision}${candidate.decisionBy ? ` by ${candidate.decisionBy}` : ''}${reviewedAt ? ` on ${reviewedAt}` : ''}${candidate.reviewerNote ? ` — ${candidate.reviewerNote}` : ''}`);
       reviewByEmployee.set(candidate.employeeRecordId, current);
     });
     const optionalRows = reportRecords as Array<EmployeeAuditRecord & { pfNumber?: string | null; location?: string | null }>;
@@ -623,10 +637,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       const sectionTags = [
         reportDraft.includeMissingUan && !record.uan ? 'UAN unavailable' : '',
         reportDraft.includeUanNotInEcr && Boolean(record.uan) && record.epfEE === null ? 'UAN not found in PF ECR' : '',
-        reportDraft.includePfDiscrepancy && record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.differenceThreshold ? 'PF discrepancy' : '',
+        reportDraft.includePfDiscrepancy && record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.pfDifferenceThreshold ? 'PF discrepancy' : '',
         reportDraft.includeEsicNotPaid && (record.excelIP ?? 0) > 0 && (record.esicIP === null || record.esicIP === 0) ? 'ESIC deducted not paid' : '',
         reportDraft.includeEsicNoWork && (record.excelIP ?? 0) > 0 && /no\s*work/i.test(record.esicReason ?? '') ? 'ESIC No Work' : '',
-        reportDraft.includeAboveThreshold && ((record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.differenceThreshold) || (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > settings.differenceThreshold)) ? 'Above threshold' : '',
+        reportDraft.includeAboveThreshold && ((record.excelEE !== null && record.epfEE !== null && Math.abs(record.excelEE - record.epfEE) > settings.pfDifferenceThreshold) || (record.excelIP !== null && record.esicIP !== null && Math.abs(record.excelIP - record.esicIP) > settings.ipDifferenceThreshold)) ? 'Above threshold' : '',
         reportDraft.includeMissingIdentifiers && (!record.uan || !record.ipNumber) ? 'Missing identifiers' : '',
       ].filter(Boolean).join('; ');
       row.push(sectionTags || '-');
@@ -658,18 +672,39 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const detailLines = reportDraft.includeEmployeeDetails
       ? ['', headers.map(csvCell).join(','), ...rows.map((row) => row.map(csvCell).join(','))]
       : [];
-    return [...reportFields, ...detailLines].join('\r\n');
+    const reviewLines = reportDraft.includeReviewDecisions && relatedCandidates.length
+      ? [
+          '',
+          [csvCell('Manual review decision log')].join(','),
+          ['Employee', 'Suggested PDF name', 'Source', 'Decision', 'Reviewed by', 'Reviewed at', 'Review note'].map(csvCell).join(','),
+          ...relatedCandidates.map((candidate) => [
+            candidate.excelName,
+            candidate.suggestedPdfName,
+            candidate.pdfSource,
+            candidate.decision,
+            candidate.decisionBy || '',
+            candidate.decidedAt ? formatActivityTime(candidate.decidedAt) : '',
+            candidate.reviewerNote || '',
+          ].map(csvCell).join(',')),
+        ]
+      : [];
+    return [...reportFields, ...detailLines, ...reviewLines].join('\r\n');
   };
 
   const buildReportHtml = (reportDraft: ReportDraft) => {
     const reportRecords = getDraftRecords(reportDraft);
+    const reportScopeIds = new Set(reportDraft.report.subset.map((record) => record.id));
+    const openScopeIds = new Set(reportRecords.map((record) => record.id));
     const reportCandidates = candidates.filter((candidate) =>
-      reportRecords.some((record) => record.id === candidate.employeeRecordId)
+      openScopeIds.has(candidate.employeeRecordId) ||
+      (candidate.decision !== 'Pending' && reportScopeIds.has(candidate.employeeRecordId))
     );
     const openCount = reportRecords.filter((record) => record.status !== 'Matched').length;
     const pendingCount = reportCandidates.filter((candidate) => candidate.decision === 'Pending').length;
     const reportStatus = reportDraft.report.subset.length === 0
       ? 'No data'
+      : hasExistingSignOff
+      ? 'Signed Off'
       : openCount === 0 && pendingCount === 0
       ? 'Ready to Share'
       : reportDraft.readyWithExceptions
@@ -678,6 +713,20 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     const countFor = (status: string) =>
       reportDraft.report.subset.filter((record) => record.status === status).length;
     const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
+    const reviewDecisionLog = reportDraft.includeReviewDecisions && reportCandidates.length
+      ? '<h2 style="margin:18pt 0 7pt;color:#24304a;font-size:14pt;border-bottom:2px solid #e8e2f2;padding-bottom:5pt;">Manual Review Decision Log</h2>' +
+        '<table width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;margin:6pt 0 10pt;"><thead><tr>' +
+        ['Employee', 'Suggested PDF name', 'Decision', 'Reviewed by', 'Reviewed at', 'Review note'].map((heading) => `<th style="padding:4pt 5pt;border:1px solid #d8d2e4;background:#f3efff;color:#24304a;font-size:7pt;text-align:left;">${escapeHtml(heading)}</th>`).join('') +
+        '</tr></thead><tbody>' + reportCandidates.map((candidate) => `<tr>${[
+          candidate.excelName,
+          candidate.suggestedPdfName,
+          candidate.decision,
+          candidate.decisionBy || '—',
+          candidate.decidedAt ? formatActivityTime(candidate.decidedAt) : '—',
+          candidate.reviewerNote || '—',
+        ].map((value) => `<td style="padding:4pt 5pt;border:1px solid #d8d2e4;vertical-align:top;font-size:7.5pt;">${escapeHtml(value)}</td>`).join('')}</tr>`).join('') +
+        '</tbody></table>'
+      : '';
     const paragraphize = (value: string) => escapeHtml(value).replace(/\r?\n/g, '<br>');
     const emptyMessage = reportDraft.report.subset.length === 0 && reportDraft.report.id === 'mismatch-report'
       ? 'No contribution mismatches were identified in this period.'
@@ -819,6 +868,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             : '')
         : '') +
       sources +
+      reviewDecisionLog +
       (reportDraft.includeRecommendations
         ? '<h2 style="margin:18pt 0 7pt;color:#24304a;font-size:14pt;border-bottom:2px solid #e8e2f2;padding-bottom:5pt;">Recommended Remediation</h2><p style="margin:0 0 10pt;color:#334155;font-size:10pt;line-height:1.45;">' + paragraphize(reportDraft.recommendations) + '</p>'
         : '') +
@@ -1219,6 +1269,23 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
             <div className="px-4 py-3 bg-[#F7F3F0] border-t-2 border-[#1E293B] flex flex-wrap items-center justify-between gap-2 shrink-0">
               <button type="button" onClick={() => setDraft(null)} className="px-3 py-1.5 bg-white border-2 border-[#1E293B] rounded-[4px] text-xs font-bold cursor-pointer">Cancel</button>
               <div className="flex flex-wrap items-center gap-2">
+                {(isReadyToShare || draft.readyWithExceptions) && (
+                  <div className="flex flex-col items-end gap-1">
+                    <button
+                      type="button"
+                      disabled={readOnly || !canSignOff || hasExistingSignOff}
+                      onClick={() => {
+                        onReportSignedOff(draft.title, reportPeriodLabel, signOffReviewer || 'Auditor', Boolean(draft.readyWithExceptions));
+                        setDraft(null);
+                      }}
+                      title={!signOffReviewer && settings.requireReviewerForSignOff ? 'Enter a reviewer name in the report details first.' : undefined}
+                      className="px-3 py-1.5 bg-[#10B981] border-2 border-[#0E0E10] rounded-[4px] text-xs font-bold text-[#0E0E10] shadow-[2px_2px_0px_#0E0E10] disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {hasExistingSignOff ? 'Signed off' : 'Sign off & finalize'}
+                    </button>
+                    {!signOffReviewer && settings.requireReviewerForSignOff && <span className="text-[9px] text-[#B45309]">Add a reviewer name above to sign off.</span>}
+                  </div>
+                )}
                 {hasReportData && (openRecordCount > 0 || pendingReviewCount > 0) && !draft.readyWithExceptions && (
                   <button type="button" onClick={markReadyWithExceptions} className="px-3 py-1.5 bg-[#FFF7E6] border-2 border-[#F59E0B] rounded-[4px] text-xs font-bold text-[#713F12] cursor-pointer">Mark ready with exceptions</button>
                 )}

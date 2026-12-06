@@ -73,14 +73,19 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
   const [isVerifying, setIsVerifying] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [warningsAcknowledged, setWarningsAcknowledged] = useState(false);
+  const [headingsReviewed, setHeadingsReviewed] = useState(false);
+  const [pendingLargeFile, setPendingLargeFile] = useState<{ slot: 'excel' | 'epf' | 'esic'; file: File } | null>(null);
 
   const handleFileSelection = async (
     slot: 'excel' | 'epf' | 'esic',
-    file: File | undefined
+    file: File | undefined,
+    allowLargeFile = false
   ) => {
     if (!file) return;
     setUploadError(null);
     setParseWarnings([]);
+    setHeadingsReviewed(false);
 
     const lowerName = file.name.toLowerCase();
     if (slot === 'excel') {
@@ -96,6 +101,16 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
       return;
     }
 
+    const hardLimitBytes = 25 * 1024 * 1024;
+    if (file.size > hardLimitBytes) {
+      setUploadError('This file is larger than the 25 MB upload limit. Please compress it or export a smaller copy.');
+      return;
+    }
+    if (!allowLargeFile && file.size > settings.uploadLargeFileWarningMb * 1024 * 1024) {
+      setPendingLargeFile({ slot, file });
+      return;
+    }
+
     setUploadingSlot(slot);
 
     try {
@@ -103,6 +118,9 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
       if (result.warnings && result.warnings.length > 0) {
         setParseWarnings(result.warnings);
       }
+      const anyWarnings = Object.values(result.docs).some((doc) => Boolean(doc?.warnings?.length));
+      setWarningsAcknowledged(!anyWarnings);
+      setHeadingsReviewed(false);
       const isCsv = lowerName.endsWith('.csv');
       const label =
         slot === 'excel'
@@ -147,10 +165,11 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
   const handleRemoveSlot = async (slot: 'excel' | 'epf' | 'esic') => {
     setUploadError(null);
     setParseWarnings([]);
+    setHeadingsReviewed(false);
     const current = uploadedDocs[slot];
     if (current && !current.isDemoSample) {
       try {
-        const result = await removeAuditDocument(slot, periodId);
+        const result = await removeAuditDocument(slot, periodId, settings);
         onServerSync(
           result,
           'Document Removed',
@@ -200,13 +219,33 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
 
   const handleTriggerVerification = async () => {
     setUploadError(null);
+    const emptyParsedDocument = Object.entries(uploadedDocs).find(([, doc]) => doc && !doc.isDemoSample && doc.recordCount === 0);
+    if (settings.requireParsedRowsBeforeVerification && emptyParsedDocument) {
+      setUploadError(`${emptyParsedDocument[0].toUpperCase()} file has no parsed rows. Replace or remove it before verification.`);
+      return;
+    }
+    const warningList = [...new Set([
+      ...parseWarnings,
+      ...Object.values(uploadedDocs).flatMap((doc) => doc?.warnings ?? []),
+    ])];
+    if (settings.requireWarningAcknowledgement && warningList.length > 0 && !warningsAcknowledged) {
+      setUploadError('Review and acknowledge the upload warnings before starting verification.');
+      return;
+    }
+    if (settings.requireHeadingConfirmationBeforeVerification && hasHeadingDiagnostics && !headingsReviewed) {
+      setUploadError('Review the detected headings and sample amounts before starting verification.');
+      return;
+    }
     setIsVerifying(true);
     try {
       const hasRealUpload = Object.values(uploadedDocs).some(
         (d) => d && !d.isDemoSample
       );
       if (hasRealUpload) {
-        const result = await runServerVerification(periodId, settings);
+        const result = await runServerVerification(periodId, settings, {
+          warningsReviewed: warningsAcknowledged || warningList.length === 0,
+          headingsReviewed: headingsReviewed || !hasHeadingDiagnostics,
+        });
         onStartVerification(result);
       } else {
         onStartVerification();
@@ -219,9 +258,22 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
     }
   };
 
-  const canVerify = Boolean(
-    uploadedDocs.excel || uploadedDocs.epf || uploadedDocs.esic
-  );
+  const allWarnings = [...new Set([
+    ...parseWarnings,
+    ...Object.values(uploadedDocs).flatMap((doc) => doc?.warnings ?? []),
+  ])];
+  const excelDiagnostics = uploadedDocs.excel?.parseDiagnostics;
+  const pdfDiagnostics = [
+    { label: 'PF PDF', diagnostics: uploadedDocs.epf?.parseDiagnostics?.pdf },
+    { label: 'IP PDF', diagnostics: uploadedDocs.esic?.parseDiagnostics?.pdf },
+  ].filter((entry): entry is { label: string; diagnostics: NonNullable<NonNullable<UploadedDocState['parseDiagnostics']>['pdf']> } => Boolean(entry.diagnostics));
+  const hasHeadingDiagnostics = Boolean(excelDiagnostics?.sheets?.length || pdfDiagnostics.length);
+  const hasEmptyParsedDocument = settings.requireParsedRowsBeforeVerification && Object.values(uploadedDocs).some((doc) => doc && !doc.isDemoSample && doc.recordCount === 0);
+  const requiresHeadingReview = settings.requireHeadingConfirmationBeforeVerification && hasHeadingDiagnostics;
+  const canVerify = Boolean(uploadedDocs.excel || uploadedDocs.epf || uploadedDocs.esic)
+    && !hasEmptyParsedDocument
+    && (!settings.requireWarningAcknowledgement || warningsAcknowledged || allWarnings.length === 0)
+    && (!requiresHeadingReview || headingsReviewed);
 
   const uploadedIsCsv = Boolean(
     uploadedDocs.excel?.fileName.toLowerCase().endsWith('.csv')
@@ -229,19 +281,28 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
-      {(uploadError || parseWarnings.length > 0) && (
+      {uploadError && (
         <div
-          className={`shrink-0 px-3 py-1.5 rounded-[4px] border-2 text-[11px] flex items-center gap-2 ${
-            uploadError
-              ? 'bg-[#F43F5E]/10 border-[#F43F5E] text-[#0F172A]'
-              : 'bg-[#F59E0B]/15 border-[#F59E0B] text-[#0F172A]'
-          }`}
+          className="shrink-0 px-3 py-1.5 rounded-[4px] border-2 text-[11px] flex items-center gap-2 bg-[#F43F5E]/10 border-[#F43F5E] text-[#0F172A]"
         >
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-[#0F172A]" />
-          <span className="truncate font-medium">
-            {uploadError ?? parseWarnings.join(' · ')}
-          </span>
+          <span className="font-medium">{uploadError}</span>
         </div>
+      )}
+      {allWarnings.length > 0 && (
+        <section className="shrink-0 rounded-[4px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-3 py-2 text-[#713F12] shadow-[2px_2px_0px_#0E0E10]">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold"><AlertTriangle className="h-3.5 w-3.5" />Review upload warnings</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[10px]">{allWarnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>
+          {settings.requireWarningAcknowledgement && <label className="mt-2 flex items-center gap-2 border-t border-[#F59E0B]/50 pt-2 text-[10px] font-bold"><input type="checkbox" checked={warningsAcknowledged} onChange={(event) => setWarningsAcknowledged(event.target.checked)} className="h-4 w-4 accent-[#9A7AF1]" />I reviewed these warnings and checked the extracted values.</label>}
+        </section>
+      )}
+      {requiresHeadingReview && !headingsReviewed && <p className="shrink-0 border-l-4 border-[#9A7AF1] bg-[#ECE6FD] px-2 py-1 text-[10px] font-semibold text-[#4C288F]">Open “Detected headings & sample rows,” review the chosen contribution columns, then confirm before verification.</p>}
+      {pendingLargeFile && (
+        <section role="alertdialog" aria-label="Large file upload confirmation" className="shrink-0 rounded-[4px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+          <div className="text-xs font-bold text-[#713F12]">Large file confirmation</div>
+          <p className="mt-0.5 text-[10px] text-[#713F12]">{pendingLargeFile.file.name} is {(pendingLargeFile.file.size / (1024 * 1024)).toFixed(1)} MB. Files over {settings.uploadLargeFileWarningMb} MB can take longer to upload and parse.</p>
+          <div className="mt-2 flex justify-end gap-2"><button type="button" onClick={() => setPendingLargeFile(null)} className="rounded-[4px] border-2 border-[#1E293B] bg-white px-2.5 py-1 text-[10px] font-bold">Cancel</button><button type="button" onClick={() => { const pending = pendingLargeFile; setPendingLargeFile(null); if (pending) void handleFileSelection(pending.slot, pending.file, true); }} className="rounded-[4px] border-2 border-[#0E0E10] bg-[#9A7AF1] px-2.5 py-1 text-[10px] font-bold text-white shadow-[2px_2px_0px_#0E0E10]">Upload anyway</button></div>
+        </section>
       )}
 
       {/* SECTION 1 — ATTENDANCE / SALARY EXCEL OR CSV FILE */}
@@ -462,6 +523,32 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
           )}
         </div>
       </section>
+
+      {(excelDiagnostics || pdfDiagnostics.length > 0) && (
+        <details className="shrink-0 rounded-[4px] border-2 border-[#1E293B] bg-white shadow-[2px_2px_0px_#0E0E10]">
+          <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-bold text-[#0F172A] marker:hidden">Detected headings & sample rows <span className="ml-1 font-normal text-[#64748B]">· check the chosen Excel columns before verification</span></summary>
+          <div className="space-y-2 border-t border-[#E2DCD5] px-3 py-2">
+            {(excelDiagnostics?.sheets ?? []).map((sheet, index) => (
+              <div key={`${sheet.sheetName}-${index}`} className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2">
+                <div className="text-[10px] font-bold text-[#0F172A]">Sheet: {sheet.sheetName}</div>
+                <div className="mt-1 grid grid-cols-2 gap-1 text-[9px] sm:grid-cols-4">
+                  {([['Employee', sheet.columns.employeeName], ['UAN', sheet.columns.uan], ['IP number', sheet.columns.ipNumber], ['PF employee amount', sheet.columns.pfEmployeeContribution], ['ESIC employee amount', sheet.columns.esicEmployeeContribution], ['Department', sheet.columns.department], ['Location', sheet.columns.location]] as const).map(([label, value]) => <div key={label} className="min-w-0 border border-[#E2DCD5] bg-white px-1.5 py-1"><strong className="block text-[#64748B]">{label}</strong><span className="block truncate text-[#0F172A]">{value || 'Not detected'}</span></div>)}
+                </div>
+                {sheet.sampleRows.length > 0 ? <div className="mt-1 overflow-x-auto"><table className="w-full text-left text-[9px]"><thead><tr className="border-b border-[#1E293B] text-[#64748B]"><th className="py-1 pr-2">Employee sample</th><th className="py-1 pr-2">Code</th><th className="py-1 pr-2">PF</th><th className="py-1">IP</th></tr></thead><tbody>{sheet.sampleRows.map((row, rowIndex) => <tr key={`${row.empCode}-${rowIndex}`} className="border-b border-[#E2DCD5]"><td className="py-1 pr-2">{row.employee}</td><td className="py-1 pr-2 font-mono">{row.empCode}</td><td className="py-1 pr-2 font-mono">{row.pf ?? 'Blank'}</td><td className="py-1 font-mono">{row.ip ?? 'Blank'}</td></tr>)}</tbody></table></div> : <p className="mt-1 text-[9px] text-[#B45309]">No sample rows extracted; replace this file or review the parser warnings.</p>}
+              </div>
+            ))}
+            {pdfDiagnostics.map(({ label, diagnostics }) => (
+              <div key={label} className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2">
+                <div className="text-[10px] font-bold text-[#0F172A]">{label} · detected contribution heading: <span className={diagnostics.contributionHeading ? 'text-[#047857]' : 'text-[#B45309]'}>{diagnostics.contributionHeading || 'Not identified'}</span></div>
+                <div className="mt-1 overflow-x-auto"><table className="w-full text-left text-[9px]"><thead><tr className="border-b border-[#1E293B] text-[#64748B]"><th className="py-1 pr-2">Employee sample</th><th className="py-1 pr-2">{diagnostics.identifierHeading}</th><th className="py-1">Employee contribution</th></tr></thead><tbody>{diagnostics.sampleRows.map((row, rowIndex) => <tr key={`${row.identifier}-${rowIndex}`} className="border-b border-[#E2DCD5]"><td className="py-1 pr-2">{row.employee}</td><td className="py-1 pr-2 font-mono">{row.identifier ?? '—'}</td><td className="py-1 font-mono">{row.amount === null ? 'Blank' : row.amount}</td></tr>)}</tbody></table></div>
+                {!diagnostics.contributionHeading && <p className="mt-1 text-[9px] text-[#B45309]">No contribution heading was confirmed; amounts may be blank and require review.</p>}
+              </div>
+            ))}
+            <p className="text-[9px] text-[#64748B]">PDF extraction uses the PF EE contribution heading and the ESIC IP Contribution heading. Employer contribution columns are excluded.</p>
+            {requiresHeadingReview && <label className="flex items-center gap-2 border-t border-[#E2DCD5] pt-2 text-[10px] font-bold text-[#0F172A]"><input type="checkbox" checked={headingsReviewed} onChange={(event) => setHeadingsReviewed(event.target.checked)} className="h-4 w-4 accent-[#9A7AF1]" />I checked the detected headings and sample amounts before verification.</label>}
+          </div>
+        </details>
+      )}
 
       {/* SECTION 2 — CONTRIBUTION DOCUMENTS (Two independent panels) */}
       <section className="flex-1 min-h-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col overflow-hidden">
