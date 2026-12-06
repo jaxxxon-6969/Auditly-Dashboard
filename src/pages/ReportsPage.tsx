@@ -788,7 +788,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                 { label: 'Missing records', value: overviewCounts.missingRecords, detail: 'no challan match', color: 'border-t-[#F43F5E]', valueColor: 'text-[#E11D48]' },
                 { label: 'Missing UAN / IP', value: overviewCounts.missingIdentifiers, detail: 'identifier incomplete', color: 'border-t-[#9A7AF1]', valueColor: 'text-[#7C5CE0]' },
               ].map((item) => (
-                <div key={item.label} className={`min-w-0 bg-white border-2 border-t-4 ${item.color} border-[#1E293B] rounded-[4px] px-2.5 py-2 shadow-[2px_2px_0px_#0E0E10]">
+                <div key={item.label} className={`min-w-0 bg-white border-2 border-t-4 ${item.color} border-[#1E293B] rounded-[4px] px-2.5 py-2 shadow-[2px_2px_0px_#0E0E10]`}>
                   <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#64748B]">{item.label}</div>
                   <div className={`mt-0.5 text-xl font-bold leading-none tabular-nums ${item.valueColor}`}>{item.value}</div>
                   <div className="mt-1 truncate text-[9px] text-[#64748B]">{item.detail}</div>
