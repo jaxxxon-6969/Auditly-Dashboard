@@ -29,7 +29,7 @@ import { formatDiffINR, formatINR } from '../utils/formatters';
 
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
-  periodLabel: string;
+  currentMonthLabel: string;
   differenceThreshold: number;
   showDemoBanner: boolean;
   isRealData?: boolean;
@@ -41,7 +41,7 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
-  periodLabel,
+  currentMonthLabel,
   differenceThreshold,
   showDemoBanner,
   isRealData = false,
@@ -125,7 +125,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             )
           )}
           <span className="text-[#64748B] font-medium truncate">
-            Active Cycle: <strong className="text-[#0F172A]">{periodLabel}</strong> · Excel, EPF ECR & ESIC IP
+            Current Month: <strong className="text-[#0F172A]">{currentMonthLabel}</strong>
           </span>
         </div>
         <div className="flex items-center gap-2 shrink-0">

@@ -160,6 +160,7 @@ export default function App() {
   const [settings, setSettings] = useState<AuditSettings>(
     () => ({ ...DEFAULT_SETTINGS, ...savedInitialState?.settings })
   );
+  const [liveNow, setLiveNow] = useState(() => new Date());
 
   const [verificationFilter, setVerificationFilter] = useState<
     'All' | VerificationStatus
@@ -170,6 +171,11 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const recomputeSeqRef = useRef(0);
   const workspaceHydratedRef = useRef(!runtimeConfig.authEnabled);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setLiveNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -395,18 +401,17 @@ export default function App() {
     esic: null,
   };
   const isCurrentPeriodReal = Boolean(isRealDataByPeriod[selectedPeriodId]);
-  const today = new Date();
   const todayLabel = new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
-  }).format(today);
+  }).format(liveNow);
   const currentMonthYear = new Intl.DateTimeFormat('en-IN', {
     month: 'long',
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
-  }).format(today);
+  }).format(liveNow);
   const currentPeriodLabel = currentDocs.excel
     ? currentDocs.excel.periodLabel ??
       periodFromFileName(currentDocs.excel.fileName) ??
@@ -818,7 +823,7 @@ export default function App() {
             {activeRoute === 'dashboard' && (
               <DashboardPage
                 records={currentRecords}
-                periodLabel={currentPeriodLabel}
+                currentMonthLabel={currentMonthYear}
                 differenceThreshold={settings.differenceThreshold}
                 showDemoBanner={settings.showDemoBanner}
                 isRealData={isCurrentPeriodReal}
