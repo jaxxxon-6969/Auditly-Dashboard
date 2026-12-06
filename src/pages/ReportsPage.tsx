@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Pencil,
   Printer,
+  ChevronDown,
+  Search,
 } from 'lucide-react';
 import { AuditSettings, EmployeeAuditRecord, ManualMatchCandidate, UploadedDocState } from '../types/audit';
 import { formatDiffINR, formatINR } from '../utils/formatters';
@@ -57,7 +59,6 @@ interface ReportDraft {
   includeEsicNoWork: boolean;
   includeAboveThreshold: boolean;
   includeMissingIdentifiers: boolean;
-  identifierSelections: Record<string, { uan?: string; ipNumber?: string }>;
   recordScope: 'open' | 'mismatch' | 'needs-review' | 'blank-ip' | 'missing';
   readyWithExceptions: boolean;
 }
@@ -76,6 +77,23 @@ const safeFileName = (title: string) =>
 
 const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
+const missingIdentifierLabel = (record: EmployeeAuditRecord) => {
+  const missing: string[] = [];
+  if (!record.uan?.trim()) missing.push('UAN');
+  if (!record.ipNumber?.trim()) missing.push('IP');
+  return `Missing ${missing.join(' + ')}`;
+};
+
+const missingIdentifierBadgeClass = (record: EmployeeAuditRecord) => {
+  if (!record.uan?.trim() && !record.ipNumber?.trim()) {
+    return 'bg-[#FFE4E6] border-[#F43F5E] text-[#BE123C]';
+  }
+  if (!record.uan?.trim()) {
+    return 'bg-[#ECE6FD] border-[#9A7AF1] text-[#5B36A7]';
+  }
+  return 'bg-[#E6F8F0] border-[#10B981] text-[#065F46]';
+};
+
 export const ReportsPage: React.FC<ReportsPageProps> = ({
   records,
   candidates,
@@ -86,6 +104,9 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
   readOnly = false,
 }) => {
   const [draft, setDraft] = useState<ReportDraft | null>(null);
+  const [missingIdentifierMenuOpen, setMissingIdentifierMenuOpen] = useState(false);
+  const [missingIdentifierSearch, setMissingIdentifierSearch] = useState('');
+  const [selectedMissingIdentifierId, setSelectedMissingIdentifierId] = useState<string | null>(null);
 
   const reports = useMemo<ReportDefinition[]>(() => {
     const matchedCount = records.filter((r) => r.status === 'Matched').length;
@@ -106,7 +127,27 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     ];
   }, [records]);
 
+  const employeesMissingIdentifiers = useMemo(
+    () => records.filter((record) => !record.uan?.trim() || !record.ipNumber?.trim()),
+    [records]
+  );
+  const filteredMissingIdentifierRecords = useMemo(() => {
+    const query = missingIdentifierSearch.trim().toLowerCase();
+    if (!query) return employeesMissingIdentifiers;
+    return employeesMissingIdentifiers.filter((record) =>
+      `${record.name} ${record.empCode} ${record.department} ${missingIdentifierLabel(record)}`
+        .toLowerCase()
+        .includes(query)
+    );
+  }, [employeesMissingIdentifiers, missingIdentifierSearch]);
+  const selectedMissingIdentifier = employeesMissingIdentifiers.find(
+    (record) => record.id === selectedMissingIdentifierId
+  ) ?? null;
+
   const openEditor = (rep: ReportDefinition) => {
+    setMissingIdentifierMenuOpen(false);
+    setMissingIdentifierSearch('');
+    setSelectedMissingIdentifierId(null);
     const dateLabel = new Intl.DateTimeFormat('en-IN', {
       day: '2-digit',
       month: 'long',
@@ -139,7 +180,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       includeEsicNoWork: true,
       includeAboveThreshold: true,
       includeMissingIdentifiers: true,
-      identifierSelections: {},
       recordScope: 'open',
       readyWithExceptions: false,
     });
@@ -169,7 +209,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       `<section class="requirement-section"><h2>${escapeHtml(title)}</h2>${rows.length ? `<table class="audit-table"><thead><tr>${headings.split('|').map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr>${cells(r, i)}</tr>`).join('')}</tbody></table>` : '<p class="empty-state">No employees in this section.</p>'}</section>`;
     const td = (value: unknown) => `<td>${escapeHtml(String(value ?? '—'))}</td>`;
     const parts: string[] = [];
-    if (reportDraft.includeMissingUan) parts.push(table('Employees with UAN unavailable', sectionRecords.filter((r) => !r.uan), (r) => `${td(r.empCode)}${td(r.name)}${td(selectedIdentifier(r, reportDraft, 'uan'))}${td(selectedIdentifier(r, reportDraft, 'ipNumber'))}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC amount'));
+    if (reportDraft.includeMissingUan) parts.push(table('Employees with UAN unavailable', sectionRecords.filter((r) => !r.uan), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC amount'));
     if (reportDraft.includeUanNotInEcr) parts.push(table('UAN available but not found in PF ECR', sectionRecords.filter((r) => Boolean(r.uan) && r.epfEE === null), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td('Not found in ECR')}`, 'Employee code|Employee name|UAN|IP number|Excel PF EE|PF ECR'));
     if (reportDraft.includePfDiscrepancy) parts.push(table('Salary statement and PF ECR discrepancy', sectionRecords.filter(pfVariance), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.epfEE === null ? '—' : formatINR(r.epfEE))}`, 'Employee code|Employee name|UAN|IP number|Excel PF EE|PF ECR EE'));
     if (reportDraft.includeEsicNotPaid) parts.push(table('ESIC deducted but not paid', sectionRecords.filter((r) => (r.excelIP ?? 0) > 0 && (r.esicIP === null || r.esicIP === 0)), (r) => `${td(r.empCode)}${td(r.name)}${td(r.uan)}${td(r.ipNumber)}${td(r.excelEE === null ? '—' : formatINR(r.excelEE))}${td(r.excelIP === null ? '—' : formatINR(r.excelIP))}`, 'Employee code|Employee name|UAN|IP number|PF amount|ESIC deducted'));
@@ -180,13 +220,10 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       const hasPfNumber = optionalRows.some((r) => r.pfNumber);
       const hasLocation = optionalRows.some((r) => r.location);
       const headings = ['Sr. No.','Emp code','UAN','IP number',...(hasPfNumber ? ['PF number'] : []),'Name','PF','ESIC','Contractor',...(hasLocation ? ['Location'] : [])];
-      parts.push(table('PF / IP identifiers unavailable', optionalRows.filter((r) => !r.uan || !r.ipNumber), (r, i) => [td(i + 1),td(r.empCode),td(selectedIdentifier(r, reportDraft, 'uan')),td(selectedIdentifier(r, reportDraft, 'ipNumber')),...(hasPfNumber ? [td(r.pfNumber)] : []),td(r.name),td(r.excelEE === null ? '—' : formatINR(r.excelEE)),td(r.excelIP === null ? '—' : formatINR(r.excelIP)),td(r.contractorName),...(hasLocation ? [td(r.location)] : [])].join(''), headings.join('|')));
+      parts.push(table('PF / IP identifiers unavailable', optionalRows.filter((r) => !r.uan || !r.ipNumber), (r, i) => [td(i + 1),td(r.empCode),td(r.uan),td(r.ipNumber),...(hasPfNumber ? [td(r.pfNumber)] : []),td(r.name),td(r.excelEE === null ? '—' : formatINR(r.excelEE)),td(r.excelIP === null ? '—' : formatINR(r.excelIP)),td(r.contractorName),...(hasLocation ? [td(r.location)] : [])].join(''), headings.join('|')));
     }
     return parts.join('');
   };
-
-  const selectedIdentifier = (record: EmployeeAuditRecord, draft: ReportDraft, key: 'uan' | 'ipNumber') =>
-    (draft.identifierSelections[record.id]?.[key] ?? record[key])?.trim() || null;
 
   const missingIdentifierSummary = (record: EmployeeAuditRecord, includePfNumber: boolean) => {
     const missing: string[] = [];
@@ -196,16 +233,16 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     return missing.length ? `Source missing: ${missing.join(', ')}` : 'All tracked identifiers available';
   };
 
-  const buildCompactEmployeeTable = (employeeRows: EmployeeAuditRecord[], reportDraft: ReportDraft) => {
+  const buildCompactEmployeeTable = (employeeRows: EmployeeAuditRecord[]) => {
     const includePfNumber = employeeRows.some((record) => Boolean(record.pfNumber));
     const cellStyle = 'padding:4pt 5pt;border:1px solid #d8d2e4;vertical-align:top;line-height:1.25;';
     const headerStyle = `${cellStyle}background:#f3efff;color:#24304a;font-size:7pt;font-weight:bold;text-align:left;`;
     const bodyCell = (content: string) => `<td style="${cellStyle}font-size:7.5pt;">${content}</td>`;
     const rows = employeeRows.map((record) => {
       const identifiers = [
-        `<b>UAN:</b> ${escapeHtml(selectedIdentifier(record, reportDraft, 'uan') ?? 'Unavailable')}`,
+        `<b>UAN:</b> ${escapeHtml(record.uan?.trim() || 'Unavailable')}`,
         ...(includePfNumber ? [`<b>PF number:</b> ${escapeHtml(record.pfNumber ?? 'Unavailable')}`] : []),
-        `<b>IP number:</b> ${escapeHtml(selectedIdentifier(record, reportDraft, 'ipNumber') ?? 'Unavailable')}`,
+        `<b>IP number:</b> ${escapeHtml(record.ipNumber?.trim() || 'Unavailable')}`,
       ].join('<br>');
       const pf = `Excel ${record.excelEE === null ? 'Blank' : escapeHtml(formatINR(record.excelEE))}<br>ECR ${record.epfEE === null ? 'Missing' : escapeHtml(formatINR(record.epfEE))}<br>Diff ${escapeHtml(formatDiffINR(record.excelEE, record.epfEE).text)}`;
       const esic = `Excel ${record.excelIP === null ? 'Blank' : escapeHtml(formatINR(record.excelIP))}<br>Challan ${record.esicIP === null ? 'Missing' : escapeHtml(formatINR(record.esicIP))}<br>Diff ${escapeHtml(formatDiffINR(record.excelIP, record.esicIP).text)}`;
@@ -237,14 +274,6 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
     { label: 'EPF ECR PDF', doc: uploadedDocs.epf },
     { label: 'ESIC IP PDF', doc: uploadedDocs.esic },
   ].filter((source): source is { label: string; doc: UploadedDocState } => Boolean(source.doc));
-  const availableUanIds = useMemo(
-    () => [...new Set(records.map((record) => record.uan).filter((value): value is string => Boolean(value)))],
-    [records]
-  );
-  const availableIpIds = useMemo(
-    () => [...new Set(records.map((record) => record.ipNumber).filter((value): value is string => Boolean(value)))],
-    [records]
-  );
   const exportFileBase = (reportDraft: ReportDraft) => {
     const reportName = safeFileName(reportDraft.title);
     const periodName = safeFileName(periodLabel);
@@ -278,8 +307,8 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
         record.empCode,
         record.name,
         record.department,
-        selectedIdentifier(record, reportDraft, 'uan') ?? 'UNAVAILABLE',
-        selectedIdentifier(record, reportDraft, 'ipNumber') ?? 'UNAVAILABLE',
+        record.uan?.trim() || 'UNAVAILABLE',
+        record.ipNumber?.trim() || 'UNAVAILABLE',
         ...(hasPfNumber ? [record.pfNumber ?? ''] : []), ...(hasLocation ? [record.location ?? ''] : []),
         `${record.attendanceDays}/${record.workingDays}`,
         record.excelEE === null ? 'BLANK' : record.excelEE,
@@ -347,7 +376,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       : 'Draft';
     const countFor = (status: string) =>
       reportDraft.report.subset.filter((record) => record.status === status).length;
-    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords, reportDraft) : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
     const paragraphize = (value: string) => escapeHtml(value).replace(/\r?\n/g, '<br>');
     const emptyMessage = reportDraft.report.subset.length === 0 && reportDraft.report.id === 'mismatch-report'
       ? 'No contribution mismatches were identified in this period.'
@@ -435,7 +464,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
       amountRow(challanLabel, challanValue) +
       amountRow('Difference', difference, true) +
       '</table>';
-    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords, reportDraft) : '';
+    const employeeCards = reportDraft.includeEmployeeDetails ? buildCompactEmployeeTable(reportRecords) : '';
     const emptyMessage = reportDraft.report.id === 'mismatch-report' && reportDraft.report.subset.length === 0
       ? 'No contribution mismatches were identified in this period.'
       : reportDraft.report.id === 'unmatched-employee' && reportDraft.report.subset.length === 0
@@ -666,7 +695,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     ['includeReviewDecisions', 'Manual review decisions'],
                     ['includeSources', 'Source files'],
                     ['includeRecommendations', 'Recommendations'],
-                    ['includeMissingUan', 'Employees with UAN unavailable + identifier verification'],
+                    ['includeMissingUan', 'Employees with UAN unavailable'],
                     ['includeUanNotInEcr', 'UAN available but not found in PF ECR'],
                     ['includePfDiscrepancy', 'Salary statement and PF ECR discrepancy'],
                     ['includeEsicNotPaid', 'ESIC deducted but not paid (show IP number)'],
@@ -679,30 +708,89 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
                     </label>
                   ))}
                 </fieldset>
-                {(draft.includeMissingUan || draft.includeMissingIdentifiers) && records.some((record) => !record.uan || !record.ipNumber) && (
-                  <fieldset className="p-2.5 border border-[#E2DCD5] rounded-[4px] bg-white">
-                    <legend className="px-1 text-xs font-bold text-[#0F172A]">Verify missing employee identifiers</legend>
-                    <p className="mb-2 text-[10px] text-[#64748B]">Search for the correct UAN and IP Number for each employee. These selections are shown in this report.</p>
-                    <div className="space-y-2">
-                      {records.filter((record) => !record.uan || !record.ipNumber).map((record) => {
-                        const selection = draft.identifierSelections[record.id] ?? {};
-                        return (
-                          <div key={record.id} className="rounded-[4px] border border-[#E2DCD5] p-2">
-                            <div className="mb-1 text-[10px] font-bold text-[#334155]">{record.empCode} · {record.name}</div>
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <label className="block text-[10px] font-semibold text-[#334155]">UAN
-                                <input list="available-uan-numbers" value={selection.uan ?? record.uan ?? ''} onChange={(event) => setDraft({ ...draft, identifierSelections: { ...draft.identifierSelections, [record.id]: { ...selection, uan: event.target.value } } })} placeholder="Search UAN..." className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
-                              </label>
-                              <label className="block text-[10px] font-semibold text-[#334155]">IP Number
-                                <input list="available-ip-numbers" value={selection.ipNumber ?? record.ipNumber ?? ''} onChange={(event) => setDraft({ ...draft, identifierSelections: { ...draft.identifierSelections, [record.id]: { ...selection, ipNumber: event.target.value } } })} placeholder="Search IP number..." className="mt-1 w-full px-2 py-1.5 text-xs bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
-                              </label>
+                {(draft.includeMissingUan || draft.includeMissingIdentifiers) && employeesMissingIdentifiers.length > 0 && (
+                  <fieldset className="p-2.5 border-2 border-[#1E293B] rounded-[4px] bg-white shadow-[2px_2px_0px_#0E0E10]">
+                    <legend className="px-1 text-xs font-bold text-[#0F172A]">Employees missing UAN or IP</legend>
+                    <p className="mb-2 text-[10px] leading-relaxed text-[#64748B]">Search the list to see which identifier is missing for each employee.</p>
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-haspopup="listbox"
+                        aria-expanded={missingIdentifierMenuOpen}
+                        onClick={() => setMissingIdentifierMenuOpen((open) => !open)}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2.5 py-2 text-left shadow-[2px_2px_0px_#0E0E10] hover:bg-[#F1ECFF] focus:outline-none focus:ring-2 focus:ring-[#9A7AF1]"
+                      >
+                        <span className="min-w-0 flex-1">
+                          {selectedMissingIdentifier ? (
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-[#0F172A]">{selectedMissingIdentifier.name}</span>
+                              <span className={`inline-flex shrink-0 items-center border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${missingIdentifierBadgeClass(selectedMissingIdentifier)}`}>
+                                {missingIdentifierLabel(selectedMissingIdentifier)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-[#334155]">Choose an employee with a missing identifier</span>
+                          )}
+                          <span className="mt-0.5 block font-mono text-[9px] text-[#64748B]">
+                            {selectedMissingIdentifier
+                              ? `${selectedMissingIdentifier.empCode} · ${selectedMissingIdentifier.department}`
+                              : `${employeesMissingIdentifiers.length} employees to review`}
+                          </span>
+                        </span>
+                        <ChevronDown className={`h-4 w-4 shrink-0 text-[#0F172A] transition-transform ${missingIdentifierMenuOpen ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {missingIdentifierMenuOpen && (
+                        <div className="absolute left-0 right-0 top-full z-40 mt-1 overflow-hidden rounded-[4px] border-2 border-[#1E293B] bg-white shadow-[4px_4px_0px_#0E0E10]">
+                          <div className="border-b-2 border-[#1E293B] bg-[#F7F3F0] p-2">
+                            <div className="flex items-center gap-2 rounded-[4px] border-2 border-[#1E293B] bg-white px-2 shadow-[2px_2px_0px_#0E0E10] focus-within:border-[#9A7AF1]">
+                              <Search className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+                              <input
+                                autoFocus
+                                type="search"
+                                aria-label="Search employees missing UAN or IP"
+                                value={missingIdentifierSearch}
+                                onChange={(event) => setMissingIdentifierSearch(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Escape') setMissingIdentifierMenuOpen(false);
+                                }}
+                                placeholder="Search employee name or code..."
+                                className="min-w-0 flex-1 bg-transparent py-2 text-xs font-medium text-[#0F172A] outline-none placeholder:text-[#94A3B8]"
+                              />
+                            </div>
+                            <div className="px-1 pt-1.5 font-mono text-[9px] uppercase tracking-wide text-[#64748B]">
+                              {filteredMissingIdentifierRecords.length} of {employeesMissingIdentifiers.length} employees
                             </div>
                           </div>
-                        );
-                      })}
+                          <div role="listbox" aria-label="Employees with missing identifiers" className="max-h-56 overflow-y-auto">
+                            {filteredMissingIdentifierRecords.length ? filteredMissingIdentifierRecords.map((record) => (
+                              <button
+                                key={record.id}
+                                type="button"
+                                role="option"
+                                aria-selected={record.id === selectedMissingIdentifierId}
+                                onClick={() => {
+                                  setSelectedMissingIdentifierId(record.id);
+                                  setMissingIdentifierMenuOpen(false);
+                                  setMissingIdentifierSearch('');
+                                }}
+                                className={`block w-full border-b border-[#E2DCD5] px-2.5 py-2 text-left last:border-b-0 hover:bg-[#F1ECFF] focus:bg-[#F1ECFF] focus:outline-none ${record.id === selectedMissingIdentifierId ? 'bg-[#ECE6FD]' : 'bg-white'}`}
+                              >
+                                <span className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="text-[11px] font-bold text-[#0F172A]">{record.name}</span>
+                                  <span className={`inline-flex shrink-0 items-center border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${missingIdentifierBadgeClass(record)}`}>
+                                    {missingIdentifierLabel(record)}
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 block font-mono text-[9px] text-[#64748B]">{record.empCode} · {record.department}</span>
+                              </button>
+                            )) : (
+                              <div className="px-3 py-5 text-center text-xs font-semibold text-[#64748B]">No employees match that search.</div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <datalist id="available-uan-numbers">{availableUanIds.map((value) => <option key={value} value={value} />)}</datalist>
-                    <datalist id="available-ip-numbers">{availableIpIds.map((value) => <option key={value} value={value} />)}</datalist>
                   </fieldset>
                 )}
                 {([
