@@ -296,7 +296,7 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
           {settings.requireWarningAcknowledgement && <label className="mt-2 flex items-center gap-2 border-t border-[#F59E0B]/50 pt-2 text-[10px] font-bold"><input type="checkbox" checked={warningsAcknowledged} onChange={(event) => setWarningsAcknowledged(event.target.checked)} className="h-4 w-4 accent-[#9A7AF1]" />I reviewed these warnings and checked the extracted values.</label>}
         </section>
       )}
-      {requiresHeadingReview && !headingsReviewed && <p className="shrink-0 border-l-4 border-[#9A7AF1] bg-[#ECE6FD] px-2 py-1 text-[10px] font-semibold text-[#4C288F]">Open “Detected headings & sample rows,” review the chosen contribution columns, then confirm before verification.</p>}
+      {requiresHeadingReview && !headingsReviewed && <p role="status" className="shrink-0 border-l-4 border-[#9A7AF1] bg-[#ECE6FD] px-2 py-1 text-[10px] font-semibold text-[#4C288F]">Verification is waiting for heading review. Check the detected contribution columns and sample amounts in the open panel below, then confirm to continue.</p>}
       {pendingLargeFile && (
         <section role="alertdialog" aria-label="Large file upload confirmation" className="shrink-0 rounded-[4px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
           <div className="text-xs font-bold text-[#713F12]">Large file confirmation</div>
@@ -525,7 +525,7 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
       </section>
 
       {(excelDiagnostics || pdfDiagnostics.length > 0) && (
-        <details className="shrink-0 rounded-[4px] border-2 border-[#1E293B] bg-white shadow-[2px_2px_0px_#0E0E10]">
+        <details open={requiresHeadingReview && !headingsReviewed} className="shrink-0 rounded-[4px] border-2 border-[#1E293B] bg-white shadow-[2px_2px_0px_#0E0E10]">
           <summary className="cursor-pointer list-none px-3 py-2 text-[11px] font-bold text-[#0F172A] marker:hidden">Detected headings & sample rows <span className="ml-1 font-normal text-[#64748B]">· check the chosen Excel columns before verification</span></summary>
           <div className="space-y-2 border-t border-[#E2DCD5] px-3 py-2">
             {(excelDiagnostics?.sheets ?? []).map((sheet, index) => (
