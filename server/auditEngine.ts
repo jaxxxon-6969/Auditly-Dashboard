@@ -259,14 +259,32 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
   let bestHeaderIdx = 0;
   let bestHeaderScore = -1;
   const headerScanLimit = Math.min(25, grid.length);
+  const headerSignalRx = /\b(name|employee|employer|pf|epf|esic|esi|ip|contribution|contrib|deduction|share|uan|gross|basic|salary|wages|attendance|days|sr\.?\s*no)\b/i;
 
   for (let i = 0; i < headerScanLimit; i++) {
     const row = grid[i] ?? [];
     let rowScore = 0;
     let nonNumericHeaders = 0;
 
-    for (const cell of row) {
-      const txt = cleanText(cell).toLowerCase();
+    const startRow = Math.max(0, i - 2);
+    const width = Math.max(row.length, ...grid.slice(startRow, i).map((parentRow) => parentRow?.length ?? 0));
+    const candidateHeaders = Array.from({ length: width }, (_, column) => {
+      const values: string[] = [];
+      for (let rowIndex = startRow; rowIndex <= i; rowIndex += 1) {
+        const raw = cleanText(grid[rowIndex]?.[column]);
+        if (!raw || /^\d+$/.test(raw)) continue;
+        if (rowIndex < i && !headerSignalRx.test(raw)) continue;
+        values.push(raw);
+      }
+      return values.join(' ')
+        .replace(/\bp\.?\s*f\.?/gi, 'pf')
+        .replace(/\be\.?\s*s\.?\s*i\.?\s*c\.?/gi, 'esic')
+        .replace(/\be\.?\s*s\.?\s*i\.?/gi, 'esi')
+        .toLowerCase()
+        .trim();
+    });
+
+    for (const txt of candidateHeaders) {
       if (!txt || /^\d+$/.test(txt)) continue;
       nonNumericHeaders++;
 
@@ -291,7 +309,7 @@ function scorePayrollSheet(sheetName: string, grid: unknown[][]): { score: numbe
     }
 
     if (nonNumericHeaders < 3) rowScore = Math.min(rowScore, 2);
-    if (rowScore > bestHeaderScore) {
+    if (rowScore >= bestHeaderScore) {
       bestHeaderScore = rowScore;
       bestHeaderIdx = i;
     }
