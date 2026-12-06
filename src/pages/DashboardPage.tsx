@@ -130,22 +130,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     { key: 'epf', label: 'PF PDF', doc: uploadedDocs.epf },
     { key: 'esic', label: 'IP PDF', doc: uploadedDocs.esic },
   ];
-  const loadedSourceRows = sourceRows.filter(({ doc }) => doc?.status === 'Loaded');
-  const presentSourceRows = sourceRows.filter(({ doc }) => Boolean(doc));
-  const sourcePeriods = loadedSourceRows
-    .map(({ doc }) => doc?.periodLabel?.trim())
-    .filter((period): period is string => Boolean(period));
-  const sourcePeriodsDiffer = new Set(sourcePeriods.map((period) => period.toLocaleLowerCase())).size > 1;
-  const sourcePeriodSummary = loadedSourceRows.length === 0
-    ? presentSourceRows.length === 0 ? 'No source files uploaded' : 'Uploaded files are still processing'
-    : sourcePeriodsDiffer
-      ? 'Source periods differ — review uploads'
-      : loadedSourceRows.length === sourceRows.length && sourcePeriods.length === sourceRows.length
-        ? `All source periods match · ${sourcePeriods[0]}`
-        : sourcePeriods.length === loadedSourceRows.length
-          ? `${loadedSourceRows.length}/3 files ready · period ${sourcePeriods[0]}`
-          : `${loadedSourceRows.length}/3 files ready · period not detected on every file`;
-
   const chartData = useMemo(
     () => [
       { name: 'Excel PF', amount: stats.excelEETotal, fill: '#0F172A' },
@@ -473,8 +457,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Quick actions, uploaded source health, and above-threshold exposure */}
-      <div className="shrink-0 grid grid-cols-1 md:grid-cols-3 gap-2.5">
-        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+      <div className="shrink-0 grid grid-cols-1 md:grid-cols-3 items-start gap-2.5">
+        <section className="h-fit min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
@@ -533,7 +517,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         </section>
 
-        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+        <section className="h-fit min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
               <FileSpreadsheet className="w-3.5 h-3.5 text-[#9A7AF1]" />
@@ -593,12 +577,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               );
             })}
           </div>
-          <div className={`mt-1.5 px-2 py-1 border rounded-[3px] text-[9px] font-semibold ${sourcePeriodsDiffer ? 'bg-[#FFF4DE] border-[#F59E0B] text-[#92400E]' : 'bg-[#ECE6FD] border-[#9A7AF1] text-[#433078]'}`}>
-            {sourcePeriodSummary}
-          </div>
         </section>
 
-        <section className="min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+        <section className="h-fit min-w-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <h2 className="font-display text-[11px] font-bold uppercase tracking-wider text-[#0F172A] flex items-center gap-1.5">
               <XOctagon className="w-3.5 h-3.5 text-[#F43F5E]" />
