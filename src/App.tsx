@@ -100,6 +100,33 @@ interface PersistedAuditState {
   settings: AuditSettings;
 }
 
+function normalizeAuditActivities(value: unknown): AuditActivityEvent[] {
+  if (!Array.isArray(value)) return [];
+
+  const categories = new Set<AuditActivityEvent['category']>([
+    'upload',
+    'verification',
+    'review',
+    'report',
+  ]);
+
+  return value.flatMap((item, index) => {
+    if (!item || typeof item !== 'object') return [];
+
+    const event = item as Partial<AuditActivityEvent>;
+    if (!event.category || !categories.has(event.category)) return [];
+
+    return [{
+      id: typeof event.id === 'string' && event.id ? event.id : `saved-activity-${index}`,
+      title: typeof event.title === 'string' ? event.title : 'Workspace activity',
+      detail: typeof event.detail === 'string' ? event.detail : '',
+      timestamp: typeof event.timestamp === 'string' ? event.timestamp : '',
+      category: event.category,
+      actor: typeof event.actor === 'string' ? event.actor : undefined,
+    }];
+  });
+}
+
 function periodFromFileName(fileName?: string): string | null {
   if (!fileName) return null;
   const months = [
@@ -175,7 +202,7 @@ export default function App() {
     ManualMatchCandidate[]
   >(() => savedInitialState?.manualCandidates ?? []);
   const [activities, setActivities] = useState<AuditActivityEvent[]>(
-    () => savedInitialState?.activities ?? []
+    () => normalizeAuditActivities(savedInitialState?.activities)
   );
   const [settings, setSettings] = useState<AuditSettings>(
     () => normalizeAuditSettings(savedInitialState?.settings)
@@ -296,7 +323,7 @@ export default function App() {
           setIsRealDataByPeriod(state.isRealDataByPeriod ?? {});
           setUploadedDocsByPeriod(state.uploadedDocsByPeriod);
           setManualCandidates(state.manualCandidates ?? []);
-          setActivities(state.activities ?? []);
+          setActivities(normalizeAuditActivities(state.activities));
           setSettings(normalizeAuditSettings(state.settings));
         } else {
           setSelectedPeriodId('oct-2026');

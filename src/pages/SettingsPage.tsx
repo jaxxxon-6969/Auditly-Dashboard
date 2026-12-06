@@ -2,6 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { Sliders, Shield, Monitor, Info, RotateCcw, Check, Building2, FileText, ListChecks, FileCheck2, Clock3, AlertTriangle } from 'lucide-react';
 import { AuditActivityEvent, AuditSettings } from '../types/audit';
 
+const formatWorkflowTimestamp = (timestamp: unknown) => {
+  if (typeof timestamp !== 'string' && typeof timestamp !== 'number') {
+    return 'Time unavailable';
+  }
+
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return 'Time unavailable';
+
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Kolkata',
+  }).format(date);
+};
+
 interface SettingsPageProps {
   settings: AuditSettings;
   activities: AuditActivityEvent[];
@@ -51,6 +68,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const updateSetting = <K extends keyof AuditSettings>(key: K, value: AuditSettings[K]) => {
     onUpdateSettings({ ...settings, [key]: value });
   };
+
+  const workflowActivities = Array.isArray(activities)
+    ? activities.filter((event) =>
+        Boolean(event && ['review', 'report', 'verification'].includes(event.category))
+      )
+    : [];
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-3 overflow-hidden">
@@ -448,7 +471,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </label>
               <div className="p-3 bg-[#FFF7E6] border border-[#F59E0B] rounded-[4px] text-xs text-[#713F12]">Reports with open mismatches, blank IP values, missing records, or pending review suggestions remain marked Draft until you explicitly mark them ready.</div>
             </section>
-            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-4 shadow-[4px_4px_0px_#0E0E10] flex min-h-0 flex-col"><div className="flex items-center gap-2 pb-2 border-b border-[#E2DCD5]"><Clock3 className="w-4 h-4 text-[#9A7AF1]" /><h3 className="text-sm font-bold text-[#0F172A]">Review & Sign-off History</h3></div><p className="mt-2 text-[10px] text-[#64748B]">Recent verification, review decisions, and report exports are recorded with the user and time.</p><div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto audit-scroll">{activities.filter((event) => ['review', 'report', 'verification'].includes(event.category)).slice(0, 20).map((event) => <article key={event.id} className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2"><div className="flex items-start justify-between gap-2"><strong className="text-[10px] text-[#0F172A]">{event.title}</strong><span className="shrink-0 text-[9px] font-mono text-[#64748B]">{new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(new Date(event.timestamp))}</span></div><p className="mt-0.5 text-[10px] text-[#475569]">{event.detail}</p><span className="mt-1 inline-block text-[9px] font-bold text-[#64748B]">By {event.actor || 'Auditor'}</span></article>)}{!activities.some((event) => ['review', 'report', 'verification'].includes(event.category)) && <div className="rounded-[4px] border border-dashed border-[#94A3B8] p-4 text-center text-xs text-[#64748B]">No review history yet. Actions will appear here.</div>}</div></section>
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-4 shadow-[4px_4px_0px_#0E0E10] flex min-h-0 flex-col">
+              <div className="flex items-center gap-2 pb-2 border-b border-[#E2DCD5]"><Clock3 className="w-4 h-4 text-[#9A7AF1]" /><h3 className="text-sm font-bold text-[#0F172A]">Review & Sign-off History</h3></div>
+              <p className="mt-2 text-[10px] text-[#64748B]">Recent verification, review decisions, and report exports are recorded with the user and time.</p>
+              <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto audit-scroll">
+                {workflowActivities.length > 0 ? workflowActivities.slice(0, 20).map((event, index) => (
+                  <article key={event.id || `${event.category}-${index}`} className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <strong className="text-[10px] text-[#0F172A]">{typeof event.title === 'string' && event.title ? event.title : 'Workspace activity'}</strong>
+                      <span className="shrink-0 text-[9px] font-mono text-[#64748B]">{formatWorkflowTimestamp(event.timestamp)}</span>
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-[#475569]">{typeof event.detail === 'string' ? event.detail : ''}</p>
+                    <span className="mt-1 inline-block text-[9px] font-bold text-[#64748B]">By {typeof event.actor === 'string' && event.actor ? event.actor : 'Auditor'}</span>
+                  </article>
+                )) : (
+                  <div className="rounded-[4px] border border-dashed border-[#94A3B8] p-4 text-center text-xs text-[#64748B]">No review history yet. Actions will appear here.</div>
+                )}
+              </div>
+            </section>
           </div>
         )}
       </div>
