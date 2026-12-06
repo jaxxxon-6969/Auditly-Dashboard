@@ -129,17 +129,20 @@ function normalizeAuditActivities(value: unknown): AuditActivityEvent[] {
 
 function periodFromFileName(fileName?: string): string | null {
   if (!fileName) return null;
-  const months = [
+  const months: Array<[string, ...string[]]> = [
     ['January', 'Jan'], ['February', 'Feb'], ['March', 'Mar'], ['April', 'Apr'],
     ['May', 'May'], ['June', 'Jun'], ['July', 'Jul'], ['August', 'Aug'],
-    ['September', 'Sep'], ['October', 'Oct'], ['November', 'Nov'], ['December', 'Dec'],
+    ['September', 'Sep', 'Sept'], ['October', 'Oct'], ['November', 'Nov'], ['December', 'Dec'],
   ];
-  for (let index = 0; index < months.length; index += 1) {
-    const [full, short] = months[index];
-    if (new RegExp(`(?:${full}|${short})[\\s._-]*(20\\d{2})`, 'i').test(fileName)) {
-      const year = fileName.match(new RegExp(`(?:${full}|${short})[\\s._-]*(20\\d{2})`, 'i'))?.[1];
-      if (year) return `${full} ${year}`;
-    }
+  const aliases = months.flatMap((month, index) => month.map((alias) => ({ alias, month: index + 1 })))
+    .sort((left, right) => right.alias.length - left.alias.length);
+  const monthPattern = aliases.map(({ alias }) => alias).join('|');
+  const namedMonth = fileName.match(new RegExp(`\\b(${monthPattern})\\.?[\\s._-]*(20\\d{2}|\\d{2})\\b`, 'i'));
+  if (namedMonth) {
+    const matchedAlias = aliases.find(({ alias }) => alias.toLowerCase() === namedMonth[1].toLowerCase());
+    const matchedYear = Number(namedMonth[2]);
+    const year = namedMonth[2].length === 2 ? 2000 + matchedYear : matchedYear;
+    if (matchedAlias) return `${months[matchedAlias.month - 1][0]} ${year}`;
   }
   const numeric = fileName.match(/(?:^|\D)(0?[1-9]|1[0-2])[-_.](20\d{2})(?:\D|$)/);
   if (numeric) return `${months[Number(numeric[1]) - 1][0]} ${numeric[2]}`;

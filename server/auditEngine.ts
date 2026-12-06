@@ -416,7 +416,7 @@ const PERIOD_MONTHS = [
   ['June', 'Jun'],
   ['July', 'Jul'],
   ['August', 'Aug'],
-  ['September', 'Sep'],
+  ['September', 'Sep', 'Sept'],
   ['October', 'Oct'],
   ['November', 'Nov'],
   ['December', 'Dec'],
@@ -428,17 +428,27 @@ function formatPeriod(month: number, year: number): string | null {
     : null;
 }
 
+function monthNumberFromName(value: string): number {
+  const normalized = value.trim().replace(/\.$/, '').toLowerCase();
+  return PERIOD_MONTHS.findIndex(([full, short, ...aliases]) =>
+    [full, short, ...aliases].some((monthName) => monthName?.toLowerCase() === normalized)
+  ) + 1;
+}
+
 function parseMonthYear(value: unknown): string | null {
   const text = cleanText(value);
   if (!text) return null;
 
-  const monthPattern = PERIOD_MONTHS.map(([full, short]) => `${full}|${short}`).join('|');
-  const monthFirst = text.match(new RegExp(`\\b(${monthPattern})[\\s._/-]+(20\\d{2})\\b`, 'i'));
+  const monthAliases = PERIOD_MONTHS
+    .flatMap((monthNames) => monthNames)
+    .sort((left, right) => right.length - left.length);
+  const monthPattern = monthAliases.join('|');
+  const monthFirst = text.match(new RegExp(`\\b(${monthPattern})\\.?[\\s._/-]*(20\\d{2}|\\d{2})\\b`, 'i'));
   if (monthFirst) {
-    const month = PERIOD_MONTHS.findIndex(
-      ([full, short]) => full.toLowerCase() === monthFirst[1].toLowerCase() || short.toLowerCase() === monthFirst[1].toLowerCase()
-    ) + 1;
-    return formatPeriod(month, Number(monthFirst[2]));
+    const month = monthNumberFromName(monthFirst[1]);
+    const matchedYear = Number(monthFirst[2]);
+    const year = monthFirst[2].length === 2 ? 2000 + matchedYear : matchedYear;
+    return formatPeriod(month, year);
   }
 
   const yearFirst = text.match(/\b(20\d{2})[\s._/-]+(0?[1-9]|1[0-2])\b/);
@@ -498,9 +508,7 @@ export function detectPayrollPeriod(buffer: Buffer, fileName: string): string | 
 
         const rawMonth = row[monthColumn];
         const monthNumber = Number(rawMonth);
-        const monthFromName = PERIOD_MONTHS.findIndex(
-          ([full, short]) => full.toLowerCase() === cleanText(rawMonth).toLowerCase() || short.toLowerCase() === cleanText(rawMonth).toLowerCase()
-        ) + 1;
+        const monthFromName = monthNumberFromName(cleanText(rawMonth));
         const month = Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12
           ? monthNumber
           : monthFromName;
