@@ -95,10 +95,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const chartData = useMemo(
     () => [
-      { name: 'ExEE', amount: stats.excelEETotal, fill: '#0F172A' },
-      { name: 'EPF', amount: stats.epfEETotal, fill: '#9A7AF1' },
-      { name: 'ExIP', amount: stats.excelIPTotal, fill: '#64748B' },
-      { name: 'ESIC', amount: stats.esicIPTotal, fill: '#10B981' },
+      { name: 'Excel PF', amount: stats.excelEETotal, fill: '#0F172A' },
+      { name: 'PDF PF', amount: stats.epfEETotal, fill: '#9A7AF1' },
+      { name: 'Excel IP', amount: stats.excelIPTotal, fill: '#64748B' },
+      { name: 'PDF IP', amount: stats.esicIPTotal, fill: '#10B981' },
     ],
     [stats]
   );
@@ -154,7 +154,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Compact KPI Cards */}
-      <div className="shrink-0 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
+      <div className="shrink-0 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5">
         <button
           type="button"
           onClick={() => {

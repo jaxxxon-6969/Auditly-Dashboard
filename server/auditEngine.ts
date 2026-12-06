@@ -611,7 +611,7 @@ export function parseAttendanceExcel(
           ...result.rows.map((row) => ({ ...row, worksheetName: sheetName }))
         );
         combinedWarnings.push(...result.warnings);
-        if (result.diagnostics) combinedSheets.push(...result.diagnostics.sheets);
+        if (result.diagnostics?.sheets) combinedSheets.push(...result.diagnostics.sheets);
       }
 
       if (combinedRows.length > 0) {
@@ -834,7 +834,7 @@ export function parseAttendanceExcel(
 
   const headerLabel = (columnIndex: number): string | null =>
     columnIndex >= 0 ? combinedHeaders[columnIndex] || `Column ${columnIndex + 1}` : null;
-  const columnDiagnostics: UploadParseDiagnostics['sheets'][number]['columns'] = {
+  const columnDiagnostics: NonNullable<UploadParseDiagnostics['sheets']>[number]['columns'] = {
     employeeName: headerLabel(nameCol),
     employeeCode: headerLabel(empCodeCol),
     uan: headerLabel(uanCol),

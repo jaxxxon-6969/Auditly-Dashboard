@@ -832,6 +832,20 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({
           ).join('') + '</table>'
           : '<p style="margin:8pt 0;color:#64748b;font-size:10pt;">No source files are recorded for this period.</p>')
       : '';
+    const reviewDecisionLog = reportDraft.includeReviewDecisions && reportCandidates.length
+      ? '<h2 style="margin:18pt 0 7pt;color:#24304a;font-size:14pt;border-bottom:2px solid #e8e2f2;padding-bottom:5pt;">Manual Review Decision Log</h2>' +
+        '<table width="100%" border="0" cellspacing="0" cellpadding="0" style="border-collapse:collapse;margin:6pt 0 10pt;"><thead><tr>' +
+        ['Employee', 'Suggested PDF name', 'Decision', 'Reviewed by', 'Reviewed at', 'Review note'].map((heading) => `<th style="padding:4pt 5pt;border:1px solid #d8d2e4;background:#f3efff;color:#24304a;font-size:7pt;text-align:left;">${escapeHtml(heading)}</th>`).join('') +
+        '</tr></thead><tbody>' + reportCandidates.map((candidate) => `<tr>${[
+          candidate.excelName,
+          candidate.suggestedPdfName,
+          candidate.decision,
+          candidate.decisionBy || '—',
+          candidate.decidedAt ? formatActivityTime(candidate.decidedAt) : '—',
+          candidate.reviewerNote || '—',
+        ].map((value) => `<td style="padding:4pt 5pt;border:1px solid #d8d2e4;vertical-align:top;font-size:7.5pt;">${escapeHtml(value)}</td>`).join('')}</tr>`).join('') +
+        '</tbody></table>'
+      : '';
     const pageWidth = reportDraft.pageSize === 'Letter' ? '612pt 792pt' : '595.3pt 841.9pt';
 
     return '<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><meta name="ProgId" content="Word.Document"><title>' + escapeHtml(reportDraft.title) + '</title>' +

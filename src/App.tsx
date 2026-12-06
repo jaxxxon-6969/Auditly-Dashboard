@@ -842,8 +842,8 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh w-screen overflow-hidden bg-[#F7F3F0] flex items-center justify-center">
-      <div className="relative w-full h-full lg:w-[min(100vw,calc(100dvh*16/9))] lg:h-[min(100dvh,calc(100vw*9/16))] overflow-hidden flex bg-[#FDF9F6] text-[#0F172A] lg:border-2 lg:border-[#1E293B]">
+    <div className="h-dvh w-full overflow-hidden bg-[#F7F3F0]">
+      <div className="relative flex h-full w-full min-w-0 overflow-hidden bg-[#FDF9F6] text-[#0F172A] lg:border-2 lg:border-[#1E293B]">
         <Sidebar
           activeRoute={activeRoute}
           onNavigate={handleNavigate}
