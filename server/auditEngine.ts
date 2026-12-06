@@ -333,7 +333,14 @@ function buildPayrollHeaderLabels(sheet: XLSX.WorkSheet, grid: unknown[][], head
       if (rowIndex !== headerIdx && !parentHeadingRx.test(value)) continue;
       if (!parts.some((part) => part.toLowerCase() === value.toLowerCase())) parts.push(value);
     }
-    return parts.join(' ').replace(/[_]+/g, ' ').toLowerCase().trim();
+    return parts.join(' ')
+      .replace(/[_]+/g, ' ')
+      .replace(/\bp\.?\s*f\.?/gi, 'pf')
+      .replace(/\be\.?\s*p\.?\s*f\.?/gi, 'epf')
+      .replace(/\be\.?\s*s\.?\s*i\.?\s*c\.?/gi, 'esic')
+      .replace(/\be\.?\s*s\.?\s*i\.?/gi, 'esi')
+      .toLowerCase()
+      .trim();
   });
 }
 
@@ -728,7 +735,7 @@ export function parseAttendanceExcel(
     [pfEmployerHeading, pfIdentityOrWageHeading, /\b(?:employee|ee|total|combined)\b/]
   );
   let excelEECol = chooseHeadingColumn('PF employee', pfEmployeeHeadings);
-  if (excelEECol === -1 && !hasPfEmployerColumn) {
+  if (excelEECol === -1) {
     excelEECol = chooseHeadingColumn('PF', pfGenericHeadings);
   }
   if (excelEECol === -1 && hasPfEmployerColumn && pfEmployeeHeadings.length === 0) {
@@ -757,7 +764,7 @@ export function parseAttendanceExcel(
     [esicEmployerHeading, esicIdentityOrWageHeading, /\b(?:employee|ee|total|combined)\b/]
   );
   let excelIPCol = chooseHeadingColumn('ESIC/IP employee', esicEmployeeHeadings);
-  if (excelIPCol === -1 && !hasEsicEmployerColumn) {
+  if (excelIPCol === -1) {
     excelIPCol = chooseHeadingColumn('ESIC/IP', esicGenericHeadings);
   }
   if (excelIPCol === -1 && hasEsicEmployerColumn && esicEmployeeHeadings.length === 0) {
@@ -801,8 +808,9 @@ export function parseAttendanceExcel(
     [/deduction|contrib|share|ee|er|ip/]
   );
 
-  // Contribution amounts and identifiers are selected only from semantic header text.
-  // No values, fixed positions, or surrounding numeric cells are used to guess a column.
+  // Prefer semantic contribution headings. When those are absent, use only the
+  // established left-to-right positions inside an explicitly identified Employee group.
+  // Never infer columns from the values themselves or include an Employer group.
 
   if (nameCol === -1) {
     warnings.push(
