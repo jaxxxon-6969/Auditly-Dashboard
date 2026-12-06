@@ -177,11 +177,11 @@ export const ContributionVerificationPage: React.FC<
               <thead className="sticky top-0 z-10 bg-[#F7F3F0] border-b-2 border-[#1E293B]">
                 <tr className="text-[9px] font-bold uppercase tracking-wider text-[#0F172A] whitespace-nowrap">
                   <th className="w-[24%] py-1.5 px-2 text-left">Employee</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">Excel EE</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">EPF EE</th>
-                  <th className="w-[10.5%] py-1.5 px-1 text-center">EE Diff</th>
+                  <th className="w-[9.5%] py-1.5 px-1 text-center">Excel PF</th>
+                  <th className="w-[9.5%] py-1.5 px-1 text-center">PDF PF</th>
+                  <th className="w-[10.5%] py-1.5 px-1 text-center">PF Diff</th>
                   <th className="w-[9.5%] py-1.5 px-1 text-center">Excel IP</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">ESIC IP</th>
+                  <th className="w-[9.5%] py-1.5 px-1 text-center">PDF IP</th>
                   <th className="w-[11.5%] py-1.5 px-1 text-center">IP Diff</th>
                   <th className="w-[16%] py-1.5 px-1.5 text-center">Status</th>
                 </tr>
