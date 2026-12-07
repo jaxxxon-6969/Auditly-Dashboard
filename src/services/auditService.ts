@@ -118,6 +118,19 @@ export async function fetchAuditSourceFile(
   return response.blob();
 }
 
+export async function createAuditExcelOpenLink(periodId: string): Promise<string> {
+  const response = await apiFetch('/api/audit/source-file-link', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slot: 'excel', periodId }),
+  });
+  const result = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+  if (!response.ok || !result.url) {
+    throw new Error(result.error ?? 'The original workbook could not be opened. Re-upload it if file access is unavailable.');
+  }
+  return new URL(result.url, window.location.origin).toString();
+}
+
 export async function searchAuditPdfMatches(
   slot: 'epf' | 'esic',
   periodId: string,

@@ -10,6 +10,7 @@ import {
   FileCheck2,
   AlertTriangle,
   Download,
+  ChevronDown,
 } from 'lucide-react';
 import { AuditSettings, UploadedDocState } from '../types/audit';
 import {
@@ -529,10 +530,11 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
         <section className="shrink-0 overflow-hidden rounded-[4px] border-2 border-[#1E293B] bg-white shadow-[4px_4px_0px_#0E0E10]">
           <div className="flex flex-wrap items-center gap-2 bg-[#ECE6FD] px-3 py-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border-2 border-[#1E293B] bg-white"><FileCheck2 className="h-4 w-4 text-[#7C5BD6]" /></span>
-            <span className="min-w-[180px] flex-1"><span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#0F172A]">Detected headings & sample rows</span><span className="mt-0.5 block text-[10px] font-medium text-[#475569]">Review the selected columns and employee amounts before verification.</span></span>
-            <button type="button" aria-expanded={showHeadingDiagnostics} aria-controls="heading-diagnostics" onClick={() => setShowHeadingDiagnostics((shown) => !shown)} className="inline-flex items-center rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2.5 py-1.5 text-[9px] font-bold text-[#0F172A] shadow-[2px_2px_0px_#0E0E10] hover:bg-white">{showHeadingDiagnostics ? 'Hide samples' : 'View samples'}</button>
-            {requiresHeadingReview && <label className={`flex items-center gap-1.5 rounded-[4px] border-2 border-[#10B981] bg-[#E6F8F0] px-2 py-1.5 text-[9px] font-bold text-[#0F172A] ${showHeadingDiagnostics || headingsReviewed ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`} title={!showHeadingDiagnostics && !headingsReviewed ? 'View the detected samples before confirming.' : undefined}><input type="checkbox" checked={headingsReviewed} disabled={!showHeadingDiagnostics && !headingsReviewed} onChange={(event) => { const reviewed = event.target.checked; setHeadingsReviewed(reviewed); setShowHeadingDiagnostics(!reviewed); }} className="h-4 w-4 shrink-0 accent-[#10B981]" /><span>I reviewed the headings and samples</span></label>}
-            <button type="button" disabled={!canVerify || isVerifying || uploadingSlot !== null} onClick={handleTriggerVerification} title={!canVerify ? 'Review the upload warnings and heading samples first.' : undefined} className="inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#0E0E10] bg-[#9A7AF1] px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-[3px_3px_0px_#0E0E10] hover:bg-[#8965ec] disabled:cursor-not-allowed disabled:opacity-50">{isVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}<span>{isVerifying ? 'Verifying…' : 'Start Verification'}</span></button>
+            <button type="button" aria-expanded={showHeadingDiagnostics} aria-controls="heading-diagnostics" aria-label={showHeadingDiagnostics ? 'Hide detected columns and samples' : 'Show detected columns and samples'} title={showHeadingDiagnostics ? 'Hide detected columns and samples' : 'Show detected columns and samples'} onClick={() => setShowHeadingDiagnostics((shown) => !shown)} className="flex min-w-[180px] flex-1 items-center justify-between gap-3 text-left">
+              <span><span className="block text-[11px] font-bold uppercase tracking-[0.08em] text-[#0F172A]">Detected headings & sample rows</span><span className="mt-0.5 block text-[10px] font-medium text-[#475569]">Review the selected columns and employee amounts before verification.</span></span>
+              <ChevronDown className={`h-4 w-4 shrink-0 text-[#0F172A] transition-transform ${showHeadingDiagnostics ? 'rotate-180' : ''}`} />
+            </button>
+            {requiresHeadingReview && <label className={`flex items-center gap-1.5 rounded-[4px] border-2 border-[#10B981] bg-[#E6F8F0] px-2 py-1.5 text-[9px] font-bold text-[#0F172A] ${showHeadingDiagnostics || headingsReviewed ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`} title={!showHeadingDiagnostics && !headingsReviewed ? 'Expand the detected columns and samples before confirming.' : undefined}><input type="checkbox" checked={headingsReviewed} disabled={!showHeadingDiagnostics && !headingsReviewed} onChange={(event) => { const reviewed = event.target.checked; setHeadingsReviewed(reviewed); setShowHeadingDiagnostics(!reviewed); }} className="h-4 w-4 shrink-0 accent-[#10B981]" /><span>I reviewed the headings and samples</span></label>}
           </div>
           {showHeadingDiagnostics && <div id="heading-diagnostics">
             <div className="space-y-2.5 border-t border-[#D6D0C9] bg-[#F7F3F0] px-3 py-3">
@@ -842,6 +844,7 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
             ESIC IP: {uploadedDocs.esic ? `Loaded (${uploadedDocs.esic.recordCount})` : 'Not Loaded'}
           </span>
         </div>
+        <button type="button" disabled={!canVerify || isVerifying || uploadingSlot !== null} onClick={handleTriggerVerification} title={!canVerify ? 'Review the upload warnings and heading samples first.' : undefined} className="inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#0E0E10] bg-[#9A7AF1] px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-[3px_3px_0px_#0E0E10] hover:bg-[#8965ec] disabled:cursor-not-allowed disabled:opacity-50">{isVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}<span>{isVerifying ? 'Verifying…' : 'Start Verification'}</span></button>
       </div>
     </div>
   );

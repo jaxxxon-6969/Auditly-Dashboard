@@ -966,6 +966,7 @@ export default function App() {
                 onDecision={handleManualReviewDecision}
                 onSelectAlternative={handleSelectManualAlternative}
                 onInspectEmployee={handleInspectEmployee}
+                onReupload={() => handleNavigate('upload')}
               />
             )}
 

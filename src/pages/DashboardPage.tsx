@@ -534,7 +534,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               Review files
             </button>
           </div>
-          <div className="grid gap-0.5">
+          <div className="grid gap-0">
             {sourceRows.map(({ key, label, doc }) => {
               const hasWarnings = Boolean(doc?.warnings?.length) || Boolean(doc && doc.recordCount === 0);
               const statusLabel = !doc
@@ -559,17 +559,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       : 'text-[#B45309]';
 
               return (
-                <div key={key} className="flex items-center justify-between gap-2 border-b border-[#E2DCD5] py-1 last:border-0">
+                <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-[#E2DCD5] py-0.5 last:border-0">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-semibold text-[#0F172A]">{label}</div>
-                    <div className="text-[9px] text-[#334155] truncate" title={doc?.fileName}>
-                      {doc?.fileName ?? 'Upload required'}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 text-[9px] font-bold text-[#0F172A]">{label}</span>
+                      <span className="truncate text-[9px] text-[#334155]" title={doc?.fileName}>{doc?.fileName ?? 'Upload required'}</span>
                     </div>
                     <div className="text-[8px] text-[#64748B] truncate">
                       {doc ? `${doc.recordCount.toLocaleString('en-IN')} rows${doc.periodLabel ? ` · ${doc.periodLabel}` : ''}` : 'No file in this audit period'}
                     </div>
                   </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
                     <span className={`inline-flex items-center gap-1 text-[9px] font-bold ${statusColor}`}>
                       {doc?.status === 'Loaded' && !hasWarnings && !doc.isDemoSample
                         ? <CheckCircle2 className="w-3 h-3" />
@@ -578,7 +578,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           : <AlertTriangle className="w-3 h-3" />}
                       {statusLabel}
                     </span>
-                    {doc && <AuditSourceFileActions slot={key} periodId={periodId} doc={doc} compact />}
+                    {doc && <AuditSourceFileActions slot={key} periodId={periodId} doc={doc} compact onReupload={() => onNavigate('upload')} />}
                   </div>
                 </div>
               );

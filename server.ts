@@ -150,6 +150,15 @@ function getEpfUanOverlapWarning(
 const workspaces = new Map<string, PeriodAuditWorkspace>();
 const localStates = new Map<string, unknown>();
 const localSourceFiles = new Map<string, Buffer>();
+type AuditSourceSlot = 'excel' | 'epf' | 'esic';
+interface SourceFileOpenTicket {
+  clientId: string;
+  periodId: string;
+  slot: AuditSourceSlot;
+  contentHash: string;
+  expiresAt: number;
+}
+const sourceFileOpenTickets = new Map<string, SourceFileOpenTicket>();
 const hostedAuthConfigured = Boolean(
   isSupabaseAuthConfigured &&
   process.env.AUDITLY_OWNER_EMAIL
@@ -190,6 +199,18 @@ function getSourceFileContentType(fileName: string): string {
   if (lowerName.endsWith('.xls')) return 'application/vnd.ms-excel';
   if (lowerName.endsWith('.csv')) return 'text/csv; charset=utf-8';
   return 'application/octet-stream';
+}
+async function readSourceFileBytes(
+  clientId: string,
+  periodId: string,
+  slot: AuditSourceSlot,
+  contentHash: string
+): Promise<Buffer | null> {
+  if (isSupabaseStorageConfigured) {
+    const content = await readSupabaseBinary(sourceFileObject(clientId, periodId, slot, contentHash));
+    return content ? Buffer.from(content) : null;
+  }
+  return localSourceFiles.get(localSourceFileKey(clientId, periodId, slot, contentHash)) ?? null;
 }
 const stateObject = (clientId: string) =>
   'auditly/client-states/' + safeStoragePathPart(clientId) + '.json';
@@ -658,6 +679,66 @@ async function startServer() {
     }
   }));
 
+  // Create a short-lived link that lets the installed Excel app fetch the authenticated workbook.
+  app.post('/api/audit/source-file-link', asyncRoute(async (request, res) => {
+    const req = request as AuditRequest;
+    if (!req.auditIdentity) return res.status(403).json({ error: 'Sign in to access source files.' });
+    const slot = String(req.body?.slot ?? '') as AuditSourceSlot;
+    const periodId = String(req.body?.periodId ?? 'oct-2026');
+    if (!['excel', 'epf', 'esic'].includes(slot)) {
+      return res.status(400).json({ error: 'Choose an Excel, PF PDF, or IP PDF file.' });
+    }
+    const clientId = await getClientIdForRequest(req, res);
+    if (!clientId) return;
+    const ws = await getWorkspace(clientId, periodId);
+    const doc = ws.docs[slot];
+    if (!doc || doc.isDemoSample || !doc.contentHash) {
+      return res.status(404).json({ error: 'Replace this older upload on the Upload Documents page to enable file access.' });
+    }
+    const bytes = await readSourceFileBytes(clientId, periodId, slot, doc.contentHash);
+    if (!bytes) {
+      return res.status(404).json({ error: 'The original file was not stored for this older upload. Replace it on the Upload Documents page, then try again.' });
+    }
+    for (const [ticketId, ticket] of sourceFileOpenTickets) {
+      if (ticket.expiresAt <= Date.now()) sourceFileOpenTickets.delete(ticketId);
+    }
+    const ticketId = randomBytes(32).toString('base64url');
+    sourceFileOpenTickets.set(ticketId, {
+      clientId,
+      periodId,
+      slot,
+      contentHash: doc.contentHash,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+    return res.json({ url: `/api/audit/source-file-share/${ticketId}` });
+  }));
+
+  // This bearer URL expires quickly and is used by Microsoft Excel outside the signed-in browser session.
+  app.get('/api/audit/source-file-share/:ticketId', asyncRoute(async (request, res) => {
+    const ticket = sourceFileOpenTickets.get(request.params.ticketId);
+    if (!ticket || ticket.expiresAt <= Date.now()) {
+      sourceFileOpenTickets.delete(request.params.ticketId);
+      return res.status(404).send('This file link expired. Return to Auditly and open it again.');
+    }
+    const ws = await getWorkspace(ticket.clientId, ticket.periodId);
+    const doc = ws.docs[ticket.slot];
+    if (!doc || doc.contentHash !== ticket.contentHash) {
+      sourceFileOpenTickets.delete(request.params.ticketId);
+      return res.status(404).send('This file was replaced. Return to Auditly and open the current file.');
+    }
+    const content = await readSourceFileBytes(ticket.clientId, ticket.periodId, ticket.slot, ticket.contentHash);
+    if (!content) {
+      sourceFileOpenTickets.delete(request.params.ticketId);
+      return res.status(404).send('The original file is unavailable. Return to Auditly and replace the upload.');
+    }
+    res.setHeader('Content-Type', getSourceFileContentType(doc.fileName));
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(doc.fileName)}`);
+    res.setHeader('Content-Length', String(content.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).send(content);
+  }));
+
   // Serve only the exact, currently selected source file for the authenticated period workspace.
   app.get('/api/audit/source-file/:slot', asyncRoute(async (request, res) => {
     const req = request as AuditRequest;
@@ -671,13 +752,11 @@ async function startServer() {
     if (!clientId) return;
     const ws = await getWorkspace(clientId, periodId);
     const doc = ws.docs[slot];
-    if (!doc || doc.isDemoSample || !doc.contentHash || !doc.sourceFileAvailable) {
+    if (!doc || doc.isDemoSample || !doc.contentHash) {
       return res.status(404).json({ error: 'The original file is unavailable. Re-upload it to access the source document.' });
     }
 
-    const content = isSupabaseStorageConfigured
-      ? await readSupabaseBinary(sourceFileObject(clientId, periodId, slot, doc.contentHash))
-      : localSourceFiles.get(localSourceFileKey(clientId, periodId, slot, doc.contentHash)) ?? null;
+    const content = await readSourceFileBytes(clientId, periodId, slot, doc.contentHash);
     if (!content) {
       return res.status(404).json({ error: 'The original file is no longer available. Re-upload it to restore access.' });
     }
@@ -686,7 +765,7 @@ async function startServer() {
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).send(Buffer.from(content));
+    return res.status(200).send(content);
   }));
 
   // Search the active EPF or ESIC PDF rows for an alternate manual-review match.

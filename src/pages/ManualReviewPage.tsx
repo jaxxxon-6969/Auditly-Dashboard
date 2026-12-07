@@ -28,6 +28,7 @@ interface ManualReviewPageProps {
   onDecision: (candidateId: string, decision: ManualReviewDecision, reviewerNote?: string) => void;
   onSelectAlternative: (candidateId: string, match: PdfMatchOption) => void;
   onInspectEmployee: (recordId: string) => void;
+  onReupload: () => void;
 }
 
 export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
@@ -39,6 +40,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
   onDecision,
   onSelectAlternative,
   onInspectEmployee,
+  onReupload,
 }) => {
   const [filter, setFilter] = useState<'All' | ManualReviewDecision>('Pending');
   const [issueFilter, setIssueFilter] = useState<'all' | 'missing-ip' | 'missing-uan' | 'amount-issue'>('all');
@@ -205,7 +207,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                   <div className="text-[9px] font-bold text-[#64748B]">{label}</div>
                   <div className="truncate text-[10px] font-semibold text-[#0F172A]" title={doc?.fileName}>{doc?.fileName ?? 'Not uploaded for this period'}</div>
                 </div>
-                {doc && <AuditSourceFileActions slot={slot} periodId={periodId} doc={doc} compact />}
+                {doc && <AuditSourceFileActions slot={slot} periodId={periodId} doc={doc} compact onReupload={onReupload} />}
               </div>
             );
           })}
