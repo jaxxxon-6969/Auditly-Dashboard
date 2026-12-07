@@ -2,6 +2,7 @@ import type {
   AuditSettings,
   EmployeeAuditRecord,
   ManualMatchCandidate,
+  PdfMatchOption,
   UploadedDocState,
 } from '../types/audit';
 import { apiFetch } from './authService';
@@ -100,6 +101,38 @@ export async function resetServerWorkspace(periodId: string): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ periodId }),
   });
+}
+
+export async function fetchAuditSourceFile(
+  slot: 'excel' | 'epf' | 'esic',
+  periodId: string
+): Promise<Blob> {
+  const query = new URLSearchParams({ periodId });
+  const response = await apiFetch(`/api/audit/source-file/${encodeURIComponent(slot)}?${query.toString()}`, {
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const result = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(result.error ?? 'The uploaded source file could not be opened.');
+  }
+  return response.blob();
+}
+
+export async function searchAuditPdfMatches(
+  slot: 'epf' | 'esic',
+  periodId: string,
+  employeeName: string,
+  employeeCode: string,
+  query: string
+): Promise<PdfMatchOption[]> {
+  const params = new URLSearchParams({ slot, periodId, employeeName, employeeCode, query });
+  const response = await apiFetch(`/api/audit/pdf-matches?${params.toString()}`, { cache: 'no-store' });
+  const result = (await response.json().catch(() => ({}))) as {
+    matches?: PdfMatchOption[];
+    error?: string;
+  };
+  if (!response.ok) throw new Error(result.error ?? 'The PDF records could not be searched.');
+  return result.matches ?? [];
 }
 
 export function generateDemoCsvContent(

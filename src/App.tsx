@@ -8,6 +8,7 @@ import {
   ManualMatchCandidate,
   ManualReviewDecision,
   NavRoute,
+  PdfMatchOption,
   UploadedDocState,
   VerificationStatus,
 } from './types/audit';
@@ -663,7 +664,9 @@ export default function App() {
   ) => {
     const candidate = manualCandidates.find((c) => c.id === candidateId);
     const note = reviewerNote.trim();
-    const actor = identity?.clientName ?? identity?.email?.split('@')[0]?.replace(/[._-]+/g, ' ') ?? 'Auditor';
+    const actor = identity?.clientName ?? (identity?.email && identity.email !== 'local'
+      ? identity.email.split('@')[0].replace(/[._-]+/g, ' ')
+      : 'JACKSON ABRAHAM');
     const decidedAt = decision === 'Pending' ? undefined : new Date().toISOString();
     setManualCandidates((prev) =>
       prev.map((c) => (c.id === candidateId ? {
@@ -742,6 +745,21 @@ export default function App() {
       );
       showToast(`${candidate.excelName}: Match ${decision}`);
     }
+  };
+
+  const handleSelectManualAlternative = (candidateId: string, match: PdfMatchOption) => {
+    setManualCandidates((previous) => previous.map((candidate) => candidate.id === candidateId
+      ? {
+          ...candidate,
+          suggestedPdfName: match.name,
+          pdfUanOrIp: match.identifier,
+          pdfAmount: match.amount,
+          pdfLineNumber: match.lineNumber,
+          confidence: match.confidence,
+          manualSelection: true,
+          reason: `Reviewer selected an alternate record from ${candidate.pdfSource} line ${match.lineNumber} (${match.confidence}% name similarity).`,
+        }
+      : candidate));
   };
 
   const handleInspectEmployee = (recordId: string) => {
@@ -887,6 +905,7 @@ export default function App() {
               <DashboardPage
                 records={currentRecords}
                 uploadedDocs={currentDocs}
+                periodId={selectedPeriodId}
                 currentMonthLabel={currentMonthYear}
                 pfDifferenceThreshold={settings.pfDifferenceThreshold}
                 ipDifferenceThreshold={settings.ipDifferenceThreshold}
@@ -941,8 +960,11 @@ export default function App() {
               <ManualReviewPage
                 candidates={manualCandidates}
                 records={currentRecords}
+                uploadedDocs={currentDocs}
+                periodId={selectedPeriodId}
                 globalSearch={globalSearch}
                 onDecision={handleManualReviewDecision}
+                onSelectAlternative={handleSelectManualAlternative}
                 onInspectEmployee={handleInspectEmployee}
               />
             )}

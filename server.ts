@@ -8,7 +8,9 @@ import multer from 'multer';
 import {
   deleteSupabaseObject,
   isSupabaseStorageConfigured,
+  readSupabaseBinary,
   readSupabaseJson,
+  writeSupabaseBinary,
   writeSupabaseJson,
 } from './server/supabaseStorage.ts';
 import {
@@ -32,6 +34,7 @@ import {
   detectPayrollPeriod,
   parseEpfEcrPdf,
   parseEsicIpPdf,
+  computeNameSimilarity,
   reconcileAuditData,
 } from './server/auditEngine.ts';
 import type {
@@ -146,6 +149,7 @@ function getEpfUanOverlapWarning(
 
 const workspaces = new Map<string, PeriodAuditWorkspace>();
 const localStates = new Map<string, unknown>();
+const localSourceFiles = new Map<string, Buffer>();
 const hostedAuthConfigured = Boolean(
   isSupabaseAuthConfigured &&
   process.env.AUDITLY_OWNER_EMAIL
@@ -170,6 +174,23 @@ function safeStoragePathPart(value: string): string {
 }
 const workspaceObject = (clientId: string, periodId: string) =>
   'auditly/workspaces/' + safeStoragePathPart(clientId) + '/' + safeStoragePathPart(periodId) + '.json';
+const sourceFileObject = (
+  clientId: string,
+  periodId: string,
+  slot: 'excel' | 'epf' | 'esic',
+  contentHash: string
+) => 'auditly/source-files/' + safeStoragePathPart(clientId) + '/' + safeStoragePathPart(periodId) + '/' + slot + '/' + safeStoragePathPart(contentHash);
+const localSourceFileKey = (clientId: string, periodId: string, slot: 'excel' | 'epf' | 'esic', contentHash: string) =>
+  `${clientId}::${periodId}::${slot}::${contentHash}`;
+
+function getSourceFileContentType(fileName: string): string {
+  const lowerName = fileName.toLowerCase();
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if (lowerName.endsWith('.xls')) return 'application/vnd.ms-excel';
+  if (lowerName.endsWith('.csv')) return 'text/csv; charset=utf-8';
+  return 'application/octet-stream';
+}
 const stateObject = (clientId: string) =>
   'auditly/client-states/' + safeStoragePathPart(clientId) + '.json';
 
@@ -576,7 +597,19 @@ async function startServer() {
         status: 'Loaded',
         isDemoSample: false,
         contentHash,
+        sourceFileAvailable: true,
       };
+
+      const previousDoc = ws.docs[slot];
+      if (isSupabaseStorageConfigured) {
+        await writeSupabaseBinary(
+          sourceFileObject(clientId, periodId, slot, contentHash),
+          buffer,
+          getSourceFileContentType(fileName)
+        );
+      } else {
+        localSourceFiles.set(localSourceFileKey(clientId, periodId, slot, contentHash), Buffer.from(buffer));
+      }
       ws.docs[slot] = docState;
 
       // Immediately reconcile whatever documents are currently uploaded in this workspace
@@ -591,6 +624,13 @@ async function startServer() {
 
       docState.warnings = [...new Set(warnings)];
       await saveWorkspace(clientId, periodId, ws);
+      if (previousDoc?.contentHash && previousDoc.contentHash !== contentHash) {
+        if (isSupabaseStorageConfigured) {
+          void deleteSupabaseObject(sourceFileObject(clientId, periodId, slot, previousDoc.contentHash)).catch(() => {});
+        } else {
+          localSourceFiles.delete(localSourceFileKey(clientId, periodId, slot, previousDoc.contentHash));
+        }
+      }
 
       const reconciled = reconcileAuditData({
         excelRows: ws.excelRows,
@@ -618,6 +658,82 @@ async function startServer() {
     }
   }));
 
+  // Serve only the exact, currently selected source file for the authenticated period workspace.
+  app.get('/api/audit/source-file/:slot', asyncRoute(async (request, res) => {
+    const req = request as AuditRequest;
+    if (!req.auditIdentity) return res.status(403).json({ error: 'Sign in to access source files.' });
+    const slot = req.params.slot as 'excel' | 'epf' | 'esic';
+    const periodId = String(req.query?.periodId ?? 'oct-2026');
+    if (!['excel', 'epf', 'esic'].includes(slot)) {
+      return res.status(400).json({ error: 'Choose an Excel, PF PDF, or IP PDF file.' });
+    }
+    const clientId = await getClientIdForRequest(req, res);
+    if (!clientId) return;
+    const ws = await getWorkspace(clientId, periodId);
+    const doc = ws.docs[slot];
+    if (!doc || doc.isDemoSample || !doc.contentHash || !doc.sourceFileAvailable) {
+      return res.status(404).json({ error: 'The original file is unavailable. Re-upload it to access the source document.' });
+    }
+
+    const content = isSupabaseStorageConfigured
+      ? await readSupabaseBinary(sourceFileObject(clientId, periodId, slot, doc.contentHash))
+      : localSourceFiles.get(localSourceFileKey(clientId, periodId, slot, doc.contentHash)) ?? null;
+    if (!content) {
+      return res.status(404).json({ error: 'The original file is no longer available. Re-upload it to restore access.' });
+    }
+
+    res.setHeader('Content-Type', getSourceFileContentType(doc.fileName));
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.status(200).send(Buffer.from(content));
+  }));
+
+  // Search the active EPF or ESIC PDF rows for an alternate manual-review match.
+  app.get('/api/audit/pdf-matches', asyncRoute(async (request, res) => {
+    const req = request as AuditRequest;
+    if (!req.auditIdentity) return res.status(403).json({ error: 'Sign in to search PDF records.' });
+    const slot = String(req.query?.slot ?? '') as 'epf' | 'esic';
+    const periodId = String(req.query?.periodId ?? 'oct-2026');
+    const query = String(req.query?.query ?? '').trim().slice(0, 100);
+    const employeeName = String(req.query?.employeeName ?? '').trim().slice(0, 120);
+    const employeeCode = String(req.query?.employeeCode ?? '').trim().slice(0, 80);
+    if (!['epf', 'esic'].includes(slot)) {
+      return res.status(400).json({ error: 'Choose the PF or IP PDF to search.' });
+    }
+    if (query.length < 2) return res.json({ matches: [] });
+    const clientId = await getClientIdForRequest(req, res);
+    if (!clientId) return;
+    const ws = await getWorkspace(clientId, periodId);
+    if (!ws.docs[slot]) return res.status(404).json({ error: 'Upload the corresponding PDF before searching its rows.' });
+
+    const normalizedQuery = query.toLowerCase();
+    const rows = slot === 'epf'
+      ? ws.epfRows.map((row) => ({ lineNumber: row.lineNumber, name: row.name, identifier: row.uan ?? 'N/A', amount: row.epfEE }))
+      : ws.esicRows.map((row) => ({ lineNumber: row.lineNumber, name: row.name, identifier: row.ipNumber ?? 'N/A', amount: row.esicIP }));
+    const matches = rows
+      .map((row) => {
+        const querySimilarity = computeNameSimilarity(query, row.name);
+        const confidence = computeNameSimilarity(employeeName || query, row.name);
+        const searchable = `${row.name} ${row.identifier}`.toLowerCase();
+        const normalizedIdentifier = row.identifier.replace(/[^a-z0-9]/gi, '').toUpperCase();
+        const existingOwner = normalizedIdentifier && normalizedIdentifier !== 'NA'
+          ? ws.excelRows.find((excelRow) => {
+              if (excelRow.empCode === employeeCode) return false;
+              const excelIdentifier = slot === 'epf' ? excelRow.uan : excelRow.ipNumber;
+              return Boolean(excelIdentifier) && excelIdentifier!.replace(/[^a-z0-9]/gi, '').toUpperCase() === normalizedIdentifier;
+            })
+          : undefined;
+        const alreadyMappedTo = existingOwner ? `${existingOwner.name} (${existingOwner.empCode})` : undefined;
+        return { ...row, confidence, querySimilarity, searchable, ...(alreadyMappedTo ? { alreadyMappedTo } : {}) };
+      })
+      .filter((row) => row.searchable.includes(normalizedQuery) || row.querySimilarity >= 45)
+      .sort((a, b) => b.confidence - a.confidence || b.querySimilarity - a.querySimilarity)
+      .slice(0, 20)
+      .map(({ searchable: _searchable, querySimilarity: _querySimilarity, ...match }) => match);
+    return res.json({ matches });
+  }));
+
   // Remove a previously uploaded file slot
   app.delete('/api/audit/upload/:slot', asyncRoute(async (request, res) => {
     const req = request as AuditRequest;
@@ -634,11 +750,19 @@ async function startServer() {
     const clientId = await getClientIdForRequest(req, res);
     if (!clientId) return;
     const ws = await getWorkspace(clientId, periodId);
+    const previousDoc = ws.docs[slot];
     ws.docs[slot] = null;
     if (slot === 'excel') ws.excelRows = [];
     if (slot === 'epf') ws.epfRows = [];
     if (slot === 'esic') ws.esicRows = [];
     await saveWorkspace(clientId, periodId, ws);
+    if (previousDoc?.contentHash) {
+      if (isSupabaseStorageConfigured) {
+        void deleteSupabaseObject(sourceFileObject(clientId, periodId, slot, previousDoc.contentHash)).catch(() => {});
+      } else {
+        localSourceFiles.delete(localSourceFileKey(clientId, periodId, slot, previousDoc.contentHash));
+      }
+    }
 
     const hasExcel = Boolean(ws.docs.excel);
     const hasEpf = Boolean(ws.docs.epf);
@@ -811,6 +935,16 @@ async function startServer() {
     const periodId = String(req.body?.periodId ?? 'oct-2026');
     const clientId = await getClientIdForRequest(req, res);
     if (!clientId) return;
+    const workspace = await getWorkspace(clientId, periodId);
+    for (const slot of ['excel', 'epf', 'esic'] as const) {
+      const doc = workspace.docs[slot];
+      if (!doc?.contentHash) continue;
+      if (isSupabaseStorageConfigured) {
+        await deleteSupabaseObject(sourceFileObject(clientId, periodId, slot, doc.contentHash));
+      } else {
+        localSourceFiles.delete(localSourceFileKey(clientId, periodId, slot, doc.contentHash));
+      }
+    }
     await removeWorkspace(clientId, periodId);
     res.json({ ok: true });
   }));

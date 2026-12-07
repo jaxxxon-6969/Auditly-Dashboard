@@ -26,11 +26,13 @@ import {
   VerificationStatus,
 } from '../types/audit';
 import { StatusTag } from '../components/StatusTag';
+import { AuditSourceFileActions } from '../components/AuditSourceFileActions';
 import { formatDiffINR, formatINR } from '../utils/formatters';
 
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
   uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
+  periodId: string;
   currentMonthLabel: string;
   pfDifferenceThreshold: number;
   ipDifferenceThreshold: number;
@@ -45,6 +47,7 @@ interface DashboardPageProps {
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
   uploadedDocs,
+  periodId,
   currentMonthLabel,
   pfDifferenceThreshold,
   ipDifferenceThreshold,
@@ -559,20 +562,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <div key={key} className="flex items-center justify-between gap-2 border-b border-[#E2DCD5] py-1 last:border-0">
                   <div className="min-w-0">
                     <div className="text-[10px] font-semibold text-[#0F172A]">{label}</div>
-                    <div className="text-[9px] text-[#64748B] truncate" title={doc?.fileName}>
-                      {doc
-                        ? `${doc.recordCount.toLocaleString('en-IN')} rows${doc.periodLabel ? ` · ${doc.periodLabel}` : ''}`
-                        : 'Upload required'}
+                    <div className="text-[9px] text-[#334155] truncate" title={doc?.fileName}>
+                      {doc?.fileName ?? 'Upload required'}
+                    </div>
+                    <div className="text-[8px] text-[#64748B] truncate">
+                      {doc ? `${doc.recordCount.toLocaleString('en-IN')} rows${doc.periodLabel ? ` · ${doc.periodLabel}` : ''}` : 'No file in this audit period'}
                     </div>
                   </div>
-                  <span className={`shrink-0 inline-flex items-center gap-1 text-[9px] font-bold ${statusColor}`}>
-                    {doc?.status === 'Loaded' && !hasWarnings && !doc.isDemoSample
-                      ? <CheckCircle2 className="w-3 h-3" />
-                      : !doc
-                        ? <FileWarning className="w-3 h-3" />
-                        : <AlertTriangle className="w-3 h-3" />}
-                    {statusLabel}
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className={`inline-flex items-center gap-1 text-[9px] font-bold ${statusColor}`}>
+                      {doc?.status === 'Loaded' && !hasWarnings && !doc.isDemoSample
+                        ? <CheckCircle2 className="w-3 h-3" />
+                        : !doc
+                          ? <FileWarning className="w-3 h-3" />
+                          : <AlertTriangle className="w-3 h-3" />}
+                      {statusLabel}
+                    </span>
+                    {doc && <AuditSourceFileActions slot={key} periodId={periodId} doc={doc} compact />}
+                  </div>
                 </div>
               );
             })}

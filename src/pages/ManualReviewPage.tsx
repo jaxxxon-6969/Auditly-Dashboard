@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Check,
@@ -6,32 +6,47 @@ import {
   AlertTriangle,
   ArrowRight,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   EmployeeAuditRecord,
   ManualMatchCandidate,
   ManualReviewDecision,
+  PdfMatchOption,
+  UploadedDocState,
 } from '../types/audit';
+import { AuditSourceFileActions } from '../components/AuditSourceFileActions';
+import { PdfMatchSearch } from '../components/PdfMatchSearch';
 import { formatINR } from '../utils/formatters';
 
 interface ManualReviewPageProps {
   candidates: ManualMatchCandidate[];
   records: EmployeeAuditRecord[];
+  uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
+  periodId: string;
   globalSearch: string;
   onDecision: (candidateId: string, decision: ManualReviewDecision, reviewerNote?: string) => void;
+  onSelectAlternative: (candidateId: string, match: PdfMatchOption) => void;
   onInspectEmployee: (recordId: string) => void;
 }
 
 export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
   candidates,
   records,
+  uploadedDocs,
+  periodId,
   globalSearch,
   onDecision,
+  onSelectAlternative,
   onInspectEmployee,
 }) => {
   const [filter, setFilter] = useState<'All' | ManualReviewDecision>('Pending');
+  const [issueFilter, setIssueFilter] = useState<'all' | 'missing-ip' | 'missing-uan' | 'amount-issue'>('all');
+  const [sortBy, setSortBy] = useState<'confidence-low' | 'confidence-high' | 'amount-high'>('confidence-low');
   const [localSearch, setLocalSearch] = useState('');
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  const [advanceAfterId, setAdvanceAfterId] = useState<string | null>(null);
+  const nextPendingCardRef = useRef<HTMLElement | null>(null);
 
   const effectiveSearch = (localSearch || globalSearch).trim().toLowerCase();
   const needsReviewCount = useMemo(
@@ -53,15 +68,46 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
   );
 
   const filtered = useMemo(() => {
-    return candidates.filter((c) => {
+    const results = candidates.filter((c) => {
       if (filter !== 'All' && c.decision !== filter) return false;
+      if (issueFilter === 'missing-ip' && c.excelIp !== null) return false;
+      if (issueFilter === 'missing-uan' && c.excelUan !== null) return false;
+      if (issueFilter === 'amount-issue' && c.excelAmount !== null && c.pdfAmount !== null && c.excelAmount === c.pdfAmount) return false;
       if (effectiveSearch) {
         const hay = `${c.excelName} ${c.suggestedPdfName} ${c.empCode} ${c.excelUan ?? ''} ${c.pdfUanOrIp}`.toLowerCase();
         if (!hay.includes(effectiveSearch)) return false;
       }
       return true;
     });
-  }, [candidates, filter, effectiveSearch]);
+    return results.sort((a, b) => {
+      if (sortBy === 'confidence-high') return b.confidence - a.confidence;
+      if (sortBy === 'amount-high') {
+        const amountA = Math.abs((a.excelAmount ?? 0) - (a.pdfAmount ?? 0));
+        const amountB = Math.abs((b.excelAmount ?? 0) - (b.pdfAmount ?? 0));
+        return amountB - amountA || a.confidence - b.confidence;
+      }
+      return a.confidence - b.confidence;
+    });
+  }, [candidates, filter, issueFilter, effectiveSearch, sortBy]);
+
+  const nextPendingId = filtered.find((candidate) => candidate.decision === 'Pending' && candidate.id !== advanceAfterId)?.id;
+
+  useEffect(() => {
+    if (!advanceAfterId) return;
+    const reviewedCandidate = candidates.find((candidate) => candidate.id === advanceAfterId);
+    if (reviewedCandidate?.decision === 'Pending') return;
+    if (nextPendingId) nextPendingCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setAdvanceAfterId(null);
+  }, [advanceAfterId, candidates, nextPendingId]);
+
+  const decide = (candidate: ManualMatchCandidate, decision: ManualReviewDecision) => {
+    const note = reviewNotes[candidate.id] ?? candidate.reviewerNote ?? '';
+    if (candidate.decision === 'Pending') {
+      setFilter('Pending');
+      setAdvanceAfterId(candidate.id);
+    }
+    onDecision(candidate.id, decision, note);
+  };
 
   return (
     <div className="min-h-full flex flex-col gap-2.5">
@@ -93,6 +139,29 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
             />
           </div>
 
+          <select
+            aria-label="Filter review issue"
+            value={issueFilter}
+            onChange={(event) => setIssueFilter(event.target.value as typeof issueFilter)}
+            className="max-w-36 rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2 py-1 text-[10px] font-bold text-[#0F172A] focus:outline-none focus:border-[#9A7AF1]"
+          >
+            <option value="all">All issues</option>
+            <option value="missing-ip">Missing IP</option>
+            <option value="missing-uan">Missing UAN</option>
+            <option value="amount-issue">Amount missing / differs</option>
+          </select>
+
+          <select
+            aria-label="Sort review candidates"
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value as typeof sortBy)}
+            className="max-w-40 rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2 py-1 text-[10px] font-bold text-[#0F172A] focus:outline-none focus:border-[#9A7AF1]"
+          >
+            <option value="confidence-low">Lowest match first</option>
+            <option value="confidence-high">Highest match first</option>
+            <option value="amount-high">Largest amount issue</option>
+          </select>
+
           <div className="flex items-center gap-1">
             {(['Pending', 'Approved', 'Rejected', 'All'] as Array<'All' | ManualReviewDecision>).map(
               (tab) => {
@@ -120,6 +189,29 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
         </div>
       </div>
 
+      <section className="shrink-0 rounded-[4px] border-2 border-[#1E293B] bg-white px-3 py-2 shadow-[3px_3px_0px_#0E0E10]">
+        <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">
+          <FileSpreadsheet className="h-3.5 w-3.5 text-[#7C5BD6]" />
+          Files used in this audit · {periodId}
+        </div>
+        <div className="grid grid-cols-1 gap-1.5 md:grid-cols-3">
+          {([
+            ['excel', 'Excel'], ['epf', 'PF PDF'], ['esic', 'IP PDF'],
+          ] as const).map(([slot, label]) => {
+            const doc = uploadedDocs[slot];
+            return (
+              <div key={slot} className="flex min-w-0 items-center justify-between gap-2 rounded-[3px] border border-[#D6D0C9] bg-[#FDF9F6] px-2 py-1.5">
+                <div className="min-w-0">
+                  <div className="text-[9px] font-bold text-[#64748B]">{label}</div>
+                  <div className="truncate text-[10px] font-semibold text-[#0F172A]" title={doc?.fileName}>{doc?.fileName ?? 'Not uploaded for this period'}</div>
+                </div>
+                {doc && <AuditSourceFileActions slot={slot} periodId={periodId} doc={doc} compact />}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Original match-candidate queue; the main content area scrolls as one page when needed. */}
       <div className="flex-1 space-y-2 pb-1">
         {filtered.length === 0 ? (
@@ -144,12 +236,13 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
             return (
               <article
                 key={item.id}
+                ref={item.id === nextPendingId ? nextPendingCardRef : undefined}
                 className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-3 py-2 shadow-[3px_3px_0px_#0E0E10] grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)_minmax(0,1.15fr)_minmax(0,1.85fr)] gap-2.5 items-center"
               >
                 {/* Excel Identity */}
                 <div className="px-2 py-1.5 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] min-w-0">
                   <div className="text-[9px] font-bold uppercase tracking-wider text-[#64748B] truncate">
-                    Excel · {item.empCode}
+                    Excel · Employee ID {item.empCode}
                   </div>
                   <div className="font-display text-xs font-bold text-[#0F172A] mt-0.5 truncate">
                     {item.excelName}
@@ -182,23 +275,34 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       style={{ width: `${item.confidence}%` }}
                     />
                   </div>
-                  <div className="text-[9.5px] font-mono text-[#64748B] mt-1 tabular-nums whitespace-nowrap">
-                    {item.excelAmount === null ? 'Blank' : formatINR(item.excelAmount)} vs{' '}
-                    {item.pdfAmount === null ? 'Missing' : formatINR(item.pdfAmount)}
+                  <div className="mt-1 grid w-full grid-cols-2 gap-1 text-left text-[8px] font-bold uppercase tracking-wide text-[#64748B]">
+                    <span>Excel {item.pdfSource.includes('EPF') ? 'PF' : 'IP'}</span>
+                    <span>PDF {item.pdfSource.includes('EPF') ? 'PF' : 'IP'}</span>
+                  </div>
+                  <div className="grid w-full grid-cols-2 gap-1 text-left text-[9px] font-mono font-semibold text-[#0F172A] tabular-nums">
+                    <span>{item.excelAmount === null ? 'Blank' : formatINR(item.excelAmount)}</span>
+                    <span>{item.pdfAmount === null ? 'Missing' : formatINR(item.pdfAmount)}</span>
                   </div>
                 </div>
 
                 {/* Suggested PDF Identity */}
                 <div className="px-2 py-1.5 bg-[#FBF7F4] border-2 border-[#F59E0B] rounded-[4px] min-w-0">
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#0F172A] truncate">
-                    Suggested · {item.pdfSource}
+                  <div className="flex items-center justify-between gap-1 text-[9px] font-bold uppercase tracking-wider text-[#0F172A] truncate">
+                    <span className="truncate">{item.manualSelection ? 'Selected · ' : 'Suggested · '}{item.pdfSource}</span>
+                    {item.pdfLineNumber && <span className="shrink-0 font-mono text-[8px]">Line {item.pdfLineNumber}</span>}
                   </div>
                   <div className="font-display text-xs font-bold text-[#0F172A] mt-0.5 truncate">
                     {item.suggestedPdfName}
                   </div>
                   <div className="text-[10px] font-mono text-[#0F172A] mt-0.5 truncate">
-                    PDF ID: <strong>{item.pdfUanOrIp}</strong>
+                    {item.pdfSource.includes('EPF') ? 'UAN' : 'IP Number'}: <strong>{item.pdfUanOrIp}</strong>
                   </div>
+                  {item.decision === 'Pending' && <PdfMatchSearch
+                    candidate={item}
+                    periodId={periodId}
+                    available={Boolean(uploadedDocs[item.pdfSource.includes('EPF') ? 'epf' : 'esic'] && !uploadedDocs[item.pdfSource.includes('EPF') ? 'epf' : 'esic']?.isDemoSample)}
+                    onSelect={(match) => onSelectAlternative(item.id, match)}
+                  />}
                 </div>
 
                 {/* Reason & Actions */}
@@ -251,7 +355,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       <button
                         type="button"
                         disabled={item.decision === 'Rejected'}
-                        onClick={() => onDecision(item.id, 'Rejected', reviewNotes[item.id] ?? item.reviewerNote ?? '')}
+                        onClick={() => decide(item, 'Rejected')}
                         className={`inline-flex items-center justify-center gap-1 px-1.5 py-0.5 border-2 rounded-[3px] text-[10px] font-bold transition-colors whitespace-nowrap ${
                           item.decision === 'Rejected'
                             ? 'bg-[#F43F5E] border-[#0E0E10] text-[#FFFFFF] opacity-90 cursor-default'
@@ -264,7 +368,7 @@ export const ManualReviewPage: React.FC<ManualReviewPageProps> = ({
                       <button
                         type="button"
                         disabled={item.decision === 'Approved'}
-                        onClick={() => onDecision(item.id, 'Approved', reviewNotes[item.id] ?? item.reviewerNote ?? '')}
+                        onClick={() => decide(item, 'Approved')}
                         className={`inline-flex items-center justify-center gap-1 px-1.5 py-0.5 border-2 rounded-[3px] text-[10px] font-bold transition-colors whitespace-nowrap ${
                           item.decision === 'Approved'
                             ? 'bg-[#10B981] border-[#0E0E10] text-[#FFFFFF] opacity-90 cursor-default'

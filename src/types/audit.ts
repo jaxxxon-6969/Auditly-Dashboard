@@ -57,6 +57,8 @@ export interface ManualMatchCandidate {
   suggestedPdfName: string;
   pdfSource: 'EPF ECR PDF' | 'ESIC IP PDF';
   pdfUanOrIp: string;
+  pdfLineNumber?: number;
+  manualSelection?: boolean;
   confidence: number;
   reason: string;
   decision: ManualReviewDecision;
@@ -65,6 +67,15 @@ export interface ManualMatchCandidate {
   reviewerNote?: string;
   decisionBy?: string;
   decidedAt?: string;
+}
+
+export interface PdfMatchOption {
+  lineNumber: number;
+  name: string;
+  identifier: string;
+  amount: number | null;
+  confidence: number;
+  alreadyMappedTo?: string;
 }
 
 export interface AuditActivityEvent {
@@ -113,6 +124,7 @@ export interface UploadedDocState {
   isDemoSample: boolean;
   warnings?: string[];
   contentHash?: string;
+  sourceFileAvailable?: boolean;
   parseDiagnostics?: UploadParseDiagnostics;
 }
 

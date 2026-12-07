@@ -56,6 +56,42 @@ export async function writeSupabaseJson(objectName: string, value: unknown): Pro
   }
 }
 
+export async function writeSupabaseBinary(
+  objectName: string,
+  content: Uint8Array,
+  contentType: string
+): Promise<void> {
+  const { url, key, bucket } = requireStorageConfig();
+  const headers = apiHeaders(key);
+  headers.set('Content-Type', contentType);
+  headers.set('x-upsert', 'true');
+  const response = await fetch(getObjectUrl(url, bucket, objectName), {
+    method: 'POST',
+    headers,
+    body: new Uint8Array(content).buffer,
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    console.error('[storage binary write]', objectName, response.status, body);
+    throw new Error(`Could not save uploaded source file (${response.status}).`);
+  }
+}
+
+export async function readSupabaseBinary(objectName: string): Promise<Uint8Array | null> {
+  const { url, key, bucket } = requireStorageConfig();
+  const response = await fetch(getObjectUrl(url, bucket, objectName), {
+    headers: apiHeaders(key),
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => '');
+    if (isMissingObject(response.status, body)) return null;
+    console.error('[storage binary read]', objectName, response.status, body);
+    throw new Error(`Could not read uploaded source file (${response.status}).`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 export async function deleteSupabaseObject(objectName: string): Promise<void> {
   const { url, key, bucket } = requireStorageConfig();
   const headers = apiHeaders(key);
