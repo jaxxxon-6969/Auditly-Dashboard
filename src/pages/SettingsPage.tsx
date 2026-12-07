@@ -102,9 +102,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       </nav>
       <div className="flex-1 min-h-0 overflow-y-auto audit-scroll pr-1">
         {activeSection === 'audit' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-2.5 pb-1">
+        <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 lg:h-full gap-2.5 pb-1">
           {/* 1. Difference Threshold Configuration */}
-          <section className="h-fit bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+          <section className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2DCD5]">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center">
@@ -162,7 +162,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
 
           {/* 2. Matching Preferences */}
-          <section className="h-fit bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+          <section className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
             <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]">
               <div className="w-8 h-8 rounded-[4px] bg-[#F59E0B]/15 border-2 border-[#F59E0B] flex items-center justify-center">
                 <Shield className="w-4 h-4 text-[#F59E0B]" />
@@ -248,7 +248,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
 
           {/* 3. Display Preferences */}
-          <section className="h-fit bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+          <section className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
             <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]">
               <div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center">
                 <Monitor className="w-4 h-4 text-[#10B981]" />
@@ -306,7 +306,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           </section>
 
           {/* 4. Application Information */}
-          <section className="h-fit bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col justify-between space-y-2">
+          <section className="bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col justify-between space-y-2">
             <div>
               <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]">
                 <div className="w-8 h-8 rounded-[4px] bg-[#0E0E10] border-2 border-[#1E293B] flex items-center justify-center">
@@ -363,43 +363,67 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         )}
 
         {activeSection === 'documents' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-2.5 pb-1">
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
-              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><FileCheck2 className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Contribution Heading Rules</h2><p className="text-[11px] text-[#64748B]">Read detected column headings before using extracted amounts.</p></div></div>
-              <ul className="space-y-1.5 text-[11px] text-[#334155]">
-                <li className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5"><strong>PF PDF:</strong> read only the EE / employee contribution column.</li>
-                <li className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5"><strong>ESIC PDF:</strong> read only the IP Contribution column.</li>
-                <li className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5"><strong>Excel:</strong> prefer employee PF / employee ESIC headings; use generic PF / ESIC headings only when employee-specific columns are absent. Never add employer contribution columns.</li>
-                <li className="rounded-[4px] border border-[#F59E0B] bg-[#FFF7E6] p-1.5 text-[#713F12]">If PF / ESIC labels are missing, use established positions only inside a clearly identified Employee section. If ambiguous, leave the amount blank and require review.</li>
-              </ul>
-              <div className="rounded-[4px] border-2 border-[#1E293B] bg-[#F7F3F0] p-2 text-[10px] text-[#475569]">After an Excel upload, open <strong>Detected headings & sample rows</strong> on Upload Documents to check the selected sheet, mapped columns, and sample amounts.</div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 lg:h-full gap-2.5 pb-1">
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><FileCheck2 className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Upload & Parsing Requirements</h2><p className="text-[11px] text-[#64748B]">Accepted inputs and file-size guidance.</p></div></div>
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                <span className="rounded-[4px] border border-[#9A7AF1] bg-[#ECE6FD] px-2 py-1">Excel / CSV</span>
+                <span className="rounded-[4px] border border-[#9A7AF1] bg-[#ECE6FD] px-2 py-1">PF ECR PDF</span>
+                <span className="rounded-[4px] border border-[#10B981] bg-[#E6F8F0] px-2 py-1">ESIC IP PDF</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block text-[11px] font-bold text-[#0F172A]">Warn above (MB)
+                  <input type="number" min={1} max={24} step={1} value={settings.uploadLargeFileWarningMb} onChange={(event) => updateSetting('uploadLargeFileWarningMb', Math.max(1, Math.min(24, Number(event.target.value) || 1)))} className="mt-1 w-full rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-[#9A7AF1]" />
+                </label>
+                <div className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2"><div className="text-[11px] font-bold text-[#0F172A]">Parsing mode</div><div className="mt-1 text-xs text-[#475569]">Automatic · heading-driven</div></div>
+              </div>
+              <p className="text-[10px] text-[#64748B]">Files larger than 25 MB exceed the server upload limit.</p>
             </section>
 
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-1.5">
-              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><AlertTriangle className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Upload Safeguards</h2><p className="text-[11px] text-[#64748B]">Catch common file problems before verification.</p></div></div>
+            <div className="grid grid-cols-1 gap-2.5">
+              <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+                <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><AlertTriangle className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Duplicate Records Handling</h2><p className="text-[11px] text-[#64748B]">Choose how duplicate uploads are flagged.</p></div></div>
+                <label className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+                  <div><div className="text-xs font-bold text-[#0F172A]">Warn on duplicate files</div><div className="text-[11px] text-[#64748B]">Compare file contents across Excel, PF PDF, and IP PDF uploads.</div></div>
+                  <input type="checkbox" checked={settings.warnDuplicateUploads} onChange={() => toggleField('warnDuplicateUploads')} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
+                </label>
+              </section>
+              <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+                <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><AlertTriangle className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Period Mismatch Handling</h2><p className="text-[11px] text-[#64748B]">Prevent verification against the wrong month.</p></div></div>
+                <label className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+                  <div><div className="text-xs font-bold text-[#0F172A]">Warn when payroll periods differ</div><div className="text-[11px] text-[#64748B]">Compare each file period with the selected workspace period.</div></div>
+                  <input type="checkbox" checked={settings.warnPeriodMismatch} onChange={() => toggleField('warnPeriodMismatch')} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
+                </label>
+              </section>
+            </div>
+
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Sliders className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Heading Confirmation</h2><p className="text-[11px] text-[#64748B]">Review detected columns and sample values before matching.</p></div></div>
+              <label className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+                <div><div className="text-xs font-bold text-[#0F172A]">Require heading confirmation</div><div className="text-[11px] text-[#64748B]">Confirm Excel and PDF contribution headings on the upload page.</div></div>
+                <input type="checkbox" checked={settings.requireHeadingConfirmationBeforeVerification} onChange={() => toggleField('requireHeadingConfirmationBeforeVerification')} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
+              </label>
+              <div className="rounded-[4px] border border-[#E2DCD5] bg-[#F7F3F0] p-2 text-[10px] text-[#475569]">PF PDF uses the EE employee contribution column. ESIC PDF uses the IP Contribution column. Excel prefers employee PF / ESIC headings and excludes employer amounts.</div>
+            </section>
+
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><Check className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Row Checks</h2><p className="text-[11px] text-[#64748B]">Validate parsed data before verification.</p></div></div>
               {([
-                ['warnDuplicateUploads', 'Warn when the same file is uploaded twice', 'Checks file contents across the Excel, PF PDF, and IP PDF slots.'],
-                ['warnPeriodMismatch', 'Warn when a file period differs', 'Compares the period found in a file with the selected workspace.'],
-                ['requireParsedRowsBeforeVerification', 'Require rows to parse before verification', 'Blocks verification when an uploaded file produced no records.'],
-                ['requireWarningAcknowledgement', 'Require acknowledgement of upload warnings', 'Review parser, duplicate, and period warnings before continuing.'],
-                ['requireHeadingConfirmationBeforeVerification', 'Require heading review before verification', 'Confirm the detected Excel and PDF contribution columns and sample values first.'],
+                ['requireParsedRowsBeforeVerification', 'Require rows to parse', 'Block verification if a file produces no records.'],
+                ['requireWarningAcknowledgement', 'Require warning acknowledgement', 'Review parser, duplicate, and period warnings first.'],
               ] as const).map(([key, title, description]) => (
-                <label key={key} className="flex items-center justify-between gap-3 p-1.5 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+                <label key={key} className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
                   <div><div className="text-xs font-bold text-[#0F172A]">{title}</div><div className="text-[11px] text-[#64748B]">{description}</div></div>
                   <input type="checkbox" checked={settings[key]} onChange={() => toggleField(key)} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
                 </label>
               ))}
-              <label className="block text-xs font-bold text-[#0F172A]">Warn before uploading files larger than (MB)
-                <input type="number" min={1} max={24} step={1} value={settings.uploadLargeFileWarningMb} onChange={(event) => updateSetting('uploadLargeFileWarningMb', Math.max(1, Math.min(24, Number(event.target.value) || 1)))} className="mt-1 w-full rounded-[4px] border-2 border-[#1E293B] bg-[#FDF9F6] px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-[#9A7AF1]" />
-              </label>
-              <p className="text-[10px] text-[#64748B]">The server upload limit is 25 MB per file. Large files may take longer to parse.</p>
             </section>
           </div>
         )}
 
         {activeSection === 'organization' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-2.5 pb-1">
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 lg:h-full gap-2.5 pb-1">
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
               <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]">
                 <div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Building2 className="w-4 h-4 text-[#9A7AF1]" /></div>
                 <div><h2 className="font-display text-sm font-bold text-[#0F172A]">Organization Profile</h2><p className="text-[11px] text-[#64748B]">Saved details appear in future report drafts.</p></div>
@@ -407,28 +431,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               <label className="block text-xs font-bold text-[#0F172A]">Company / client name
                 <input value={settings.organizationName} onChange={(event) => updateSetting('organizationName', event.target.value)} placeholder="Enter organization name" className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
               </label>
-              <label className="block text-xs font-bold text-[#0F172A]">Prepared by
-                <input value={settings.reportPreparedBy} onChange={(event) => updateSetting('reportPreparedBy', event.target.value)} placeholder="Auditor or payroll preparer" className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
-              </label>
-              <label className="block text-xs font-bold text-[#0F172A]">Reviewed by
-                <input value={settings.reportReviewedBy} onChange={(event) => updateSetting('reportReviewedBy', event.target.value)} placeholder="Reviewer name" className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
-              </label>
             </section>
-            <section className="h-fit bg-[#F7F3F0] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
-              <h3 className="text-sm font-bold text-[#0F172A]">Report identity preview</h3>
-              <p className="mt-1 text-xs text-[#64748B]">These details are saved in this browser and prefilled when you prepare a report.</p>
-              <div className="mt-2 space-y-1.5 text-sm">
-                <div className="border-b border-[#E2DCD5] pb-2"><span className="text-[#64748B]">Organization</span><div className="font-bold text-[#0F172A]">{settings.organizationName || 'Not set'}</div></div>
-                <div className="border-b border-[#E2DCD5] pb-2"><span className="text-[#64748B]">Prepared by</span><div className="font-bold text-[#0F172A]">{settings.reportPreparedBy || 'Not set'}</div></div>
-                <div><span className="text-[#64748B]">Reviewed by</span><div className="font-bold text-[#0F172A]">{settings.reportReviewedBy || 'Not set'}</div></div>
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><FileText className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Contact Details</h2><p className="text-[11px] text-[#64748B]">Report preparer and reviewer identity.</p></div></div>
+              <div className="mt-2 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] px-2.5 py-2"><span className="text-[#64748B]">Prepared by</span><strong className="text-right text-[#0F172A]">{settings.reportPreparedBy || 'Not set'}</strong></div>
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] px-2.5 py-2"><span className="text-[#64748B]">Reviewed by</span><strong className="text-right text-[#0F172A]">{settings.reportReviewedBy || 'Not set'}</strong></div>
+                <p className="text-[10px] text-[#64748B]">Edit these names in Settings → Reports → Reviewer Details.</p>
+              </div>
+            </section>
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><Shield className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Payroll Details</h2><p className="text-[11px] text-[#64748B]">Employee contribution columns used in this audit.</p></div></div>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                <div className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2"><span className="text-[10px] font-bold uppercase tracking-wide text-[#64748B]">PF PDF</span><div className="mt-1 font-bold text-[#0F172A]">EE contribution</div></div>
+                <div className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-2"><span className="text-[10px] font-bold uppercase tracking-wide text-[#64748B]">ESIC PDF</span><div className="mt-1 font-bold text-[#0F172A]">IP contribution</div></div>
+              </div>
+              <p className="mt-2 text-[10px] text-[#64748B]">Employer contribution columns are excluded. Payroll period is checked against uploaded source files.</p>
+            </section>
+            <section className="bg-[#F7F3F0] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Info className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Organization Preferences</h2><p className="text-[11px] text-[#64748B]">How the saved profile is used.</p></div></div>
+              <div className="mt-2 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between border-b border-[#E2DCD5] py-1.5"><span className="text-[#64748B]">Organization in report header</span><span className="font-bold text-[#059669]">{settings.organizationName ? 'Included' : 'Name not set'}</span></div>
+                <div className="flex items-center justify-between border-b border-[#E2DCD5] py-1.5"><span className="text-[#64748B]">Prepared / reviewed by</span><span className="font-bold text-[#0F172A]">Report defaults</span></div>
+                <div className="flex items-center justify-between py-1.5"><span className="text-[#64748B]">Reporting currency</span><span className="font-mono font-bold text-[#0F172A]">INR (₹)</span></div>
               </div>
             </section>
           </div>
         )}
 
         {activeSection === 'reports' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-2.5 pb-1">
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 lg:h-full gap-2.5 pb-1">
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
               <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><FileText className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Export Defaults</h2><p className="text-[11px] text-[#64748B]">Choose how report files are laid out and named.</p></div></div>
               <label className="block text-xs font-bold text-[#0F172A]">Page size
                 <select value={settings.reportPageSize} onChange={(event) => updateSetting('reportPageSize', event.target.value as AuditSettings['reportPageSize'])} className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]"><option value="A4">A4</option><option value="Letter">Letter</option></select>
@@ -437,14 +470,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <select value={settings.reportFileNameOrder} onChange={(event) => updateSetting('reportFileNameOrder', event.target.value as AuditSettings['reportFileNameOrder'])} className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]"><option value="report-period">Report name — payroll period</option><option value="period-report">Payroll period — report name</option></select>
               </label>
             </section>
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
               <h2 className="font-display text-sm font-bold text-[#0F172A]">Included by default</h2>
               <p className="text-[11px] text-[#64748B] mb-2">You can change these choices for an individual report before exporting.</p>
               {([
                 ['reportIncludeOverview', 'Executive overview'],
-                ['reportIncludeSummary', 'Discrepancy summary'],
                 ['reportIncludeEmployeeDetails', 'Employee reconciliation details'],
-                ['reportIncludeReviewDecisions', 'Manual review decisions'],
                 ['reportIncludeSources', 'Uploaded source files'],
                 ['reportIncludeRecommendations', 'Recommendations'],
               ] as const).map(([key, label]) => (
@@ -453,38 +484,85 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </label>
               ))}
             </section>
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Building2 className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Reviewer Details</h2><p className="text-[11px] text-[#64748B]">Default names for report sign-off.</p></div></div>
+              <label className="block text-xs font-bold text-[#0F172A]">Prepared by
+                <input value={settings.reportPreparedBy} onChange={(event) => updateSetting('reportPreparedBy', event.target.value)} placeholder="Auditor or payroll preparer" className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
+              </label>
+              <label className="block text-xs font-bold text-[#0F172A]">Reviewed by
+                <input value={settings.reportReviewedBy} onChange={(event) => updateSetting('reportReviewedBy', event.target.value)} placeholder="Reviewer name" className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]" />
+              </label>
+            </section>
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><AlertTriangle className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Exception Handling</h2><p className="text-[11px] text-[#64748B]">Set how open audit findings affect report readiness.</p></div></div>
+              {([
+                ['reportIncludeReviewDecisions', 'Show exception and review details'],
+                ['reportIncludeSummary', 'Include variance summary'],
+              ] as const).map(([key, title]) => (
+                <label key={key} className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+                  <span className="text-xs font-bold text-[#0F172A]">{title}</span>
+                  <input type="checkbox" checked={settings[key]} onChange={() => updateSetting(key, !settings[key])} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
+                </label>
+              ))}
+              <div className="rounded-[4px] border border-[#10B981] bg-[#E6F8F0] p-2 text-[11px] text-[#047857]"><strong>Highlight high variance</strong><div className="mt-0.5 text-[#475569]">Uses configured limits: PF ₹{settings.pfDifferenceThreshold.toLocaleString('en-IN')} · IP ₹{settings.ipDifferenceThreshold.toLocaleString('en-IN')}.</div></div>
+            </section>
           </div>
         )}
 
         {activeSection === 'workflow' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 items-start gap-2.5 pb-1">
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
-              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#F59E0B]/15 border-2 border-[#F59E0B] flex items-center justify-center"><ListChecks className="w-4 h-4 text-[#F59E0B]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Report Readiness</h2><p className="text-[11px] text-[#64748B]">Choose how to handle open verification items.</p></div></div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 lg:h-full gap-2.5 pb-1">
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><ListChecks className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Verification Stages</h2><p className="text-[11px] text-[#64748B]">The audit’s validation and reconciliation flow.</p></div></div>
+              {([
+                ['1', 'Data validation', settings.requireParsedRowsBeforeVerification || settings.requireHeadingConfirmationBeforeVerification],
+                ['2', 'PF / IP reconciliation', true],
+                ['3', 'Exception review', settings.requireWarningAcknowledgement],
+                ['4', 'Final sign-off', settings.requireReviewerForSignOff],
+              ] as const).map(([number, title, required]) => (
+                <div key={number} className="flex items-center gap-2 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] border border-[#9A7AF1] bg-[#ECE6FD] font-mono text-xs font-bold text-[#6D4BC3]">{number}</span>
+                  <strong className="flex-1 text-xs text-[#0F172A]">{title}</strong>
+                  <span className={`rounded-[3px] border px-1.5 py-0.5 text-[9px] font-bold ${required ? 'border-[#10B981] bg-[#E6F8F0] text-[#047857]' : 'border-[#E2DCD5] bg-white text-[#64748B]'}`}>{required ? 'Required' : 'Available'}</span>
+                </div>
+              ))}
+            </section>
+
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#FFF7E6] border-2 border-[#F59E0B] flex items-center justify-center"><AlertTriangle className="w-4 h-4 text-[#D97706]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Manual Review & Sign-off</h2><p className="text-[11px] text-[#64748B]">Choose how open findings are handled.</p></div></div>
               <label className="block text-xs font-bold text-[#0F172A]">When a report has unresolved items
                 <select value={settings.unresolvedReportPolicy} onChange={(event) => updateSetting('unresolvedReportPolicy', event.target.value as AuditSettings['unresolvedReportPolicy'])} className="mt-1 w-full px-2.5 py-1.5 text-sm bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] focus:outline-none focus:border-[#9A7AF1]"><option value="warn">Show a warning; allow marking ready</option><option value="confirm">Ask for confirmation before marking ready</option></select>
               </label>
-              <label className="flex items-center justify-between gap-3 p-1.5 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
+              <label className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
                 <div><div className="text-xs font-bold text-[#0F172A]">Require reviewer before sign-off</div><div className="text-[11px] text-[#64748B]">A reviewer name must be entered before finalizing a report.</div></div>
                 <input type="checkbox" checked={settings.requireReviewerForSignOff} onChange={() => toggleField('requireReviewerForSignOff')} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
               </label>
-              <div className="p-2 bg-[#FFF7E6] border border-[#F59E0B] rounded-[4px] text-[11px] text-[#713F12]">Reports with open mismatches, blank IP values, missing records, or pending review suggestions remain Draft until you mark them ready.</div>
+              <div className="p-2 bg-[#FFF7E6] border border-[#F59E0B] rounded-[4px] text-[11px] text-[#713F12]">Open mismatches, missing records, and pending reviews stay visible until you mark the report ready.</div>
             </section>
-            <section className="h-fit bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
-              <div className="flex items-center gap-2 pb-2 border-b border-[#E2DCD5]"><Clock3 className="w-4 h-4 text-[#9A7AF1]" /><h3 className="text-sm font-bold text-[#0F172A]">Review & Sign-off History</h3></div>
-              <p className="mt-2 text-[10px] text-[#64748B]">Recent verification, review decisions, and report exports are recorded with the user and time.</p>
-              <div className="mt-2 max-h-[360px] space-y-1.5 overflow-y-auto audit-scroll">
-                {workflowActivities.length > 0 ? workflowActivities.slice(0, 20).map((event, index) => (
+
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><Building2 className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Reviewer Assignment</h2><p className="text-[11px] text-[#64748B]">Default report preparer and reviewer.</p></div></div>
+              <div className="mt-2 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] px-2.5 py-2"><span className="text-[#64748B]">Prepared by</span><strong className="text-right text-[#0F172A]">{settings.reportPreparedBy || 'Not assigned'}</strong></div>
+                <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] px-2.5 py-2"><span className="text-[#64748B]">Reviewed by</span><strong className="text-right text-[#0F172A]">{settings.reportReviewedBy || 'Not assigned'}</strong></div>
+                <p className="text-[10px] text-[#64748B]">Update these defaults in Settings → Reports → Reviewer Details.</p>
+              </div>
+            </section>
+
+            <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10]">
+              <div className="flex items-center gap-2 pb-2 border-b border-[#E2DCD5]"><Clock3 className="w-4 h-4 text-[#9A7AF1]" /><h3 className="text-sm font-bold text-[#0F172A]">Status Rules & Recent Activity</h3></div>
+              <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+                <div className="rounded-[4px] border border-[#10B981] bg-[#E6F8F0] p-1.5"><strong className="text-[#047857]">Matched</strong><div className="text-[#475569]">Amounts within PF/IP limits.</div></div>
+                <div className="rounded-[4px] border border-[#F59E0B] bg-[#FFF7E6] p-1.5"><strong className="text-[#92400E]">Review</strong><div className="text-[#475569]">Ambiguous or incomplete data.</div></div>
+              </div>
+              <p className="mt-2 mb-1 text-[10px] text-[#64748B]">Recent verification, review, and report actions:</p>
+              <div className="max-h-40 space-y-1.5 overflow-y-auto audit-scroll">
+                {workflowActivities.length > 0 ? workflowActivities.slice(0, 10).map((event, index) => (
                   <article key={event.id || `${event.category}-${index}`} className="rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <strong className="text-[10px] text-[#0F172A]">{typeof event.title === 'string' && event.title ? event.title : 'Workspace activity'}</strong>
-                      <span className="shrink-0 text-[9px] font-mono text-[#64748B]">{formatWorkflowTimestamp(event.timestamp)}</span>
-                    </div>
+                    <div className="flex items-start justify-between gap-2"><strong className="text-[10px] text-[#0F172A]">{typeof event.title === 'string' && event.title ? event.title : 'Workspace activity'}</strong><span className="shrink-0 text-[9px] font-mono text-[#64748B]">{formatWorkflowTimestamp(event.timestamp)}</span></div>
                     <p className="mt-0.5 text-[10px] text-[#475569]">{typeof event.detail === 'string' ? event.detail : ''}</p>
                     <span className="mt-1 inline-block text-[9px] font-bold text-[#64748B]">By {typeof event.actor === 'string' && event.actor ? event.actor : 'Auditor'}</span>
                   </article>
-                )) : (
-                  <div className="rounded-[4px] border border-dashed border-[#94A3B8] p-4 text-center text-xs text-[#64748B]">No review history yet. Actions will appear here.</div>
-                )}
+                )) : <div className="rounded-[4px] border border-dashed border-[#94A3B8] p-3 text-center text-xs text-[#64748B]">No review history yet.</div>}
               </div>
             </section>
           </div>
