@@ -15,6 +15,7 @@ export type VerificationStatus =
   | 'Blank IP';
 
 export type ManualReviewDecision = 'Pending' | 'Approved' | 'Rejected';
+export type VerificationScope = 'both' | 'pf' | 'esic';
 
 export interface AuditPeriod {
   id: string;
@@ -129,6 +130,7 @@ export interface UploadedDocState {
 }
 
 export interface AuditSettings {
+  verificationScope: VerificationScope;
   /** Legacy shared threshold retained for older saved workspaces. */
   differenceThreshold: number;
   pfDifferenceThreshold: number;

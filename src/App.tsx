@@ -44,6 +44,7 @@ import {
 } from './services/authService';
 
 const DEFAULT_SETTINGS: AuditSettings = {
+  verificationScope: 'both',
   differenceThreshold: 0,
   pfDifferenceThreshold: 0,
   ipDifferenceThreshold: 0,
@@ -78,6 +79,10 @@ const normalizeAuditSettings = (saved?: Partial<AuditSettings> | null): AuditSet
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    verificationScope:
+      saved?.verificationScope === 'pf' || saved?.verificationScope === 'esic'
+        ? saved.verificationScope
+        : 'both',
     pfDifferenceThreshold: saved?.pfDifferenceThreshold ?? legacyThreshold,
     ipDifferenceThreshold: saved?.ipDifferenceThreshold ?? legacyThreshold,
   };
@@ -589,6 +594,7 @@ export default function App() {
     notifyMessage?: string
   ) => {
     const matchingChanged =
+      next.verificationScope !== settings.verificationScope ||
       next.pfDifferenceThreshold !== settings.pfDifferenceThreshold ||
       next.ipDifferenceThreshold !== settings.ipDifferenceThreshold ||
       next.fuzzyNameThreshold !== settings.fuzzyNameThreshold ||
@@ -903,6 +909,7 @@ export default function App() {
               <DashboardPage
                 records={currentRecords}
                 uploadedDocs={currentDocs}
+                verificationScope={settings.verificationScope}
                 periodId={selectedPeriodId}
                 currentMonthLabel={currentMonthYear}
                 pfDifferenceThreshold={settings.pfDifferenceThreshold}
@@ -921,6 +928,7 @@ export default function App() {
                 periodId={selectedPeriodId}
                 settings={settings}
                 uploadedDocs={currentDocs}
+                onUpdateSettings={(next) => handleUpdateSettings(next)}
                 onUploadDoc={handleUploadDoc}
                 onServerSync={handleServerSync}
                 onStartVerification={handleStartVerification}
@@ -939,6 +947,7 @@ export default function App() {
             {activeRoute === 'verification' && (
               <ContributionVerificationPage
                 records={currentRecords}
+                verificationScope={settings.verificationScope}
                 activeFilter={verificationFilter}
                 onFilterChange={setVerificationFilter}
                 selectedEmployeeId={selectedEmployeeId}

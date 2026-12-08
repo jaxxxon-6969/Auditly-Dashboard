@@ -13,7 +13,7 @@ import {
   ChevronDown,
   X,
 } from 'lucide-react';
-import { AuditSettings, UploadedDocState } from '../types/audit';
+import { AuditSettings, UploadedDocState, VerificationScope } from '../types/audit';
 import {
   removeAuditDocument,
   runServerVerification,
@@ -40,6 +40,7 @@ const SAMPLE_CSV_CONTENT = [
 interface UploadDocumentsPageProps {
   periodId: string;
   settings: AuditSettings;
+  onUpdateSettings: (settings: AuditSettings) => void;
   uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
   onUploadDoc: (
     slot: 'excel' | 'epf' | 'esic',
@@ -57,6 +58,7 @@ interface UploadDocumentsPageProps {
 export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
   periodId,
   settings,
+  onUpdateSettings,
   uploadedDocs,
   onUploadDoc,
   onServerSync,
@@ -219,7 +221,20 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
 
   const handleTriggerVerification = async () => {
     setUploadError(null);
-    const emptyParsedDocument = Object.entries(uploadedDocs).find(([, doc]) => doc && !doc.isDemoSample && doc.recordCount === 0);
+    const requiredSlots = settings.verificationScope === 'pf'
+      ? ['excel', 'epf'] as const
+      : settings.verificationScope === 'esic'
+        ? ['excel', 'esic'] as const
+        : ['excel', 'epf', 'esic'] as const;
+    const missingSlot = requiredSlots.find((slot) => !uploadedDocs[slot]);
+    if (missingSlot) {
+      const label = missingSlot === 'excel' ? 'Excel/CSV payroll register' : missingSlot === 'epf' ? 'PF ECR PDF' : 'ESIC IP PDF';
+      setUploadError(`${label} is required for this verification scope.`);
+      return;
+    }
+    const emptyParsedDocument = requiredSlots
+      .map((slot) => [slot, uploadedDocs[slot]] as const)
+      .find(([, doc]) => doc && !doc.isDemoSample && doc.recordCount === 0);
     if (settings.requireParsedRowsBeforeVerification && emptyParsedDocument) {
       setUploadError(`${emptyParsedDocument[0].toUpperCase()} file has no parsed rows. Replace or remove it before verification.`);
       return;
@@ -250,13 +265,27 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
   const warningKey = allWarnings.join('\u0000');
   useEffect(() => setWarningsDismissed(false), [warningKey]);
   const excelDiagnostics = uploadedDocs.excel?.parseDiagnostics;
+  const usePf = settings.verificationScope !== 'esic';
+  const useEsic = settings.verificationScope !== 'pf';
+  const requiredSlots = settings.verificationScope === 'pf'
+    ? ['excel', 'epf'] as const
+    : settings.verificationScope === 'esic'
+      ? ['excel', 'esic'] as const
+      : ['excel', 'epf', 'esic'] as const;
   const pdfDiagnostics = [
-    { label: 'PF PDF', diagnostics: uploadedDocs.epf?.parseDiagnostics?.pdf },
-    { label: 'IP PDF', diagnostics: uploadedDocs.esic?.parseDiagnostics?.pdf },
+    ...(usePf ? [{ label: 'PF PDF', diagnostics: uploadedDocs.epf?.parseDiagnostics?.pdf }] : []),
+    ...(useEsic ? [{ label: 'IP PDF', diagnostics: uploadedDocs.esic?.parseDiagnostics?.pdf }] : []),
   ].filter((entry): entry is { label: string; diagnostics: NonNullable<NonNullable<UploadedDocState['parseDiagnostics']>['pdf']> } => Boolean(entry.diagnostics));
-  const hasEmptyParsedDocument = settings.requireParsedRowsBeforeVerification && Object.values(uploadedDocs).some((doc) => doc && !doc.isDemoSample && doc.recordCount === 0);
-  const canVerify = Boolean(uploadedDocs.excel || uploadedDocs.epf || uploadedDocs.esic)
+  const hasEmptyParsedDocument = settings.requireParsedRowsBeforeVerification && requiredSlots.some((slot) => {
+    const doc = uploadedDocs[slot];
+    return Boolean(doc && !doc.isDemoSample && doc.recordCount === 0);
+  });
+  const canVerify = requiredSlots.every((slot) => Boolean(uploadedDocs[slot]))
     && !hasEmptyParsedDocument;
+
+  const handleVerificationScopeChange = (verificationScope: VerificationScope) => {
+    onUpdateSettings({ ...settings, verificationScope });
+  };
 
   const uploadedIsCsv = Boolean(
     uploadedDocs.excel?.fileName.toLowerCase().endsWith('.csv')
@@ -348,6 +377,30 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
               <Download className="w-3 h-3" />
               <span>CSV Template</span>
             </button>
+          </div>
+        </div>
+
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[4px] border-2 border-[#1E293B] bg-[#F7F3F0] px-2 py-1.5">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">Verification scope</div>
+            <div className="text-[9px] text-[#64748B]">{settings.verificationScope === 'pf' ? 'PF employee (EE) amount vs PF ECR only.' : settings.verificationScope === 'esic' ? 'ESIC employee amount vs ESIC IP challan only.' : 'Compare both PF employee (EE) and ESIC employee contributions.'}</div>
+          </div>
+          <div role="group" aria-label="Choose contributions to verify" className="inline-flex shrink-0 rounded-[4px] border-2 border-[#1E293B] bg-white p-0.5 shadow-[2px_2px_0px_#0E0E10]">
+            {([
+              ['both', 'Both'],
+              ['pf', 'PF only'],
+              ['esic', 'ESIC only'],
+            ] as const).map(([scope, label]) => (
+              <button
+                key={scope}
+                type="button"
+                aria-pressed={settings.verificationScope === scope}
+                onClick={() => handleVerificationScopeChange(scope)}
+                className={`rounded-[2px] px-2 py-1 text-[9px] font-bold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#9A7AF1] ${settings.verificationScope === scope ? 'bg-[#9A7AF1] text-white' : 'text-[#0F172A] hover:bg-[#ECE6FD]'}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -512,21 +565,21 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
       <section className="flex-1 min-h-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] flex flex-col overflow-hidden">
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 mb-2">
           <div>
-            <div className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[#9A7AF1] leading-none">
-              Section 2 · Statutory Challan PDFs
+              <div className="text-[9.5px] font-bold uppercase tracking-[0.1em] text-[#9A7AF1] leading-none">
+                {settings.verificationScope === 'pf' ? 'PF · Statutory Challan' : settings.verificationScope === 'esic' ? 'ESIC · Statutory Challan' : 'Section 2 · Statutory Challan PDFs'}
             </div>
             <h2 className="font-display text-sm font-bold text-[#0F172A] leading-tight mt-0.5">
               Contribution Documents
             </h2>
           </div>
           <span className="text-[11px] text-[#64748B] font-medium">
-            Upload EPF ECR and ESIC IP independently — simultaneous upload is not required.
+            {settings.verificationScope === 'pf' ? 'Upload the PF ECR PDF used for this PF-only verification.' : settings.verificationScope === 'esic' ? 'Upload the ESIC IP PDF used for this ESIC-only verification.' : 'Upload EPF ECR and ESIC IP independently — simultaneous upload is not required.'}
           </span>
         </div>
 
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto audit-scroll">
+        <div className={`flex-1 min-h-0 grid grid-cols-1 ${settings.verificationScope === 'both' ? 'md:grid-cols-2' : ''} gap-3 overflow-y-auto audit-scroll`}>
           {/* Panel A: EE CONTRIBUTION — EPF ECR */}
-          <div className="bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] p-3 flex flex-col gap-2 min-h-0">
+          {usePf && <div className="bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] p-3 flex flex-col gap-2 min-h-0">
             <div className="shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -638,10 +691,10 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Panel B: ESIC CONTRIBUTION — IP */}
-          <div className="bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] p-3 flex flex-col gap-2 min-h-0">
+          {useEsic && <div className="bg-[#FDF9F6] border-2 border-[#1E293B] rounded-[4px] p-3 flex flex-col gap-2 min-h-0">
             <div className="shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -753,7 +806,7 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
         </div>
       </section>
 
@@ -772,9 +825,15 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
               <div key={`${sheet.sheetName}-${index}`} className="rounded-[4px] border-2 border-[#1E293B] bg-white p-2.5 shadow-[2px_2px_0px_#0E0E10]">
                 <div className="inline-flex items-center rounded-[3px] border border-[#1E293B] bg-[#ECE6FD] px-2 py-1 text-[10px] font-bold text-[#0F172A]">Sheet: {sheet.sheetName}</div>
                 <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] sm:grid-cols-4">
-                  {([['Employee', sheet.columns.employeeName], ['UAN', sheet.columns.uan], ['IP number', sheet.columns.ipNumber], ['PF employee amount', sheet.columns.pfEmployeeContribution], ['ESIC employee amount', sheet.columns.esicEmployeeContribution], ['Department', sheet.columns.department], ['Location', sheet.columns.location]] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-[3px] border border-[#1E293B] bg-[#FDF9F6] px-2 py-1.5"><strong className="block text-[9px] font-bold uppercase tracking-wide text-[#64748B]">{label}</strong><span className="mt-0.5 block truncate font-semibold text-[#0F172A]">{value || 'Not detected'}</span></div>)}
+                  {[
+                    { label: 'Employee', value: sheet.columns.employeeName },
+                    ...(usePf ? [{ label: 'UAN', value: sheet.columns.uan }, { label: 'PF employee amount', value: sheet.columns.pfEmployeeContribution }] : []),
+                    ...(useEsic ? [{ label: 'IP number', value: sheet.columns.ipNumber }, { label: 'ESIC employee amount', value: sheet.columns.esicEmployeeContribution }] : []),
+                    { label: 'Department', value: sheet.columns.department },
+                    { label: 'Location', value: sheet.columns.location },
+                  ].map(({ label, value }) => <div key={label} className="min-w-0 rounded-[3px] border border-[#1E293B] bg-[#FDF9F6] px-2 py-1.5"><strong className="block text-[9px] font-bold uppercase tracking-wide text-[#64748B]">{label}</strong><span className="mt-0.5 block truncate font-semibold text-[#0F172A]">{value || 'Not detected'}</span></div>)}
                 </div>
-                {sheet.sampleRows.length > 0 ? <div className="mt-2 overflow-x-auto rounded-[3px] border-2 border-[#1E293B]"><table className="w-full text-left text-[10px]"><thead className="bg-[#ECE6FD]"><tr className="border-b-2 border-[#1E293B] text-[#0F172A]"><th className="px-2 py-1.5 pr-2 font-bold">Employee sample</th><th className="px-2 py-1.5 pr-2 font-bold">Code</th><th className="px-2 py-1.5 pr-2 font-bold">PF</th><th className="px-2 py-1.5 font-bold">IP</th></tr></thead><tbody>{sheet.sampleRows.map((row, rowIndex) => <tr key={`${row.empCode}-${rowIndex}`} className="border-b border-[#D6D0C9] odd:bg-white even:bg-[#F7F3F0]"><td className="px-2 py-1.5 pr-2 font-medium text-[#0F172A]">{row.employee}</td><td className="px-2 py-1.5 pr-2 font-mono text-[#334155]">{row.empCode}</td><td className="px-2 py-1.5 pr-2 font-mono text-[#0F172A]">{row.pf ?? 'Blank'}</td><td className="px-2 py-1.5 font-mono text-[#0F172A]">{row.ip ?? 'Blank'}</td></tr>)}</tbody></table></div> : <p className="mt-2 rounded-[3px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-2 py-1.5 text-[10px] font-semibold text-[#92400E]">No sample rows extracted; replace this file or review the parser warnings.</p>}
+                {sheet.sampleRows.length > 0 ? <div className="mt-2 overflow-x-auto rounded-[3px] border-2 border-[#1E293B]"><table className="w-full text-left text-[10px]"><thead className="bg-[#ECE6FD]"><tr className="border-b-2 border-[#1E293B] text-[#0F172A]"><th className="px-2 py-1.5 pr-2 font-bold">Employee sample</th><th className="px-2 py-1.5 pr-2 font-bold">Code</th>{usePf && <th className="px-2 py-1.5 pr-2 font-bold">PF EE</th>}{useEsic && <th className="px-2 py-1.5 font-bold">ESIC IP</th>}</tr></thead><tbody>{sheet.sampleRows.map((row, rowIndex) => <tr key={`${row.empCode}-${rowIndex}`} className="border-b border-[#D6D0C9] odd:bg-white even:bg-[#F7F3F0]"><td className="px-2 py-1.5 pr-2 font-medium text-[#0F172A]">{row.employee}</td><td className="px-2 py-1.5 pr-2 font-mono text-[#334155]">{row.empCode}</td>{usePf && <td className="px-2 py-1.5 pr-2 font-mono text-[#0F172A]">{row.pf ?? 'Blank'}</td>}{useEsic && <td className="px-2 py-1.5 font-mono text-[#0F172A]">{row.ip ?? 'Blank'}</td>}</tr>)}</tbody></table></div> : <p className="mt-2 rounded-[3px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-2 py-1.5 text-[10px] font-semibold text-[#92400E]">No sample rows extracted; replace this file or review the parser warnings.</p>}
               </div>
             ))}
             {pdfDiagnostics.map(({ label, diagnostics }) => (
@@ -784,7 +843,7 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
                 {!diagnostics.contributionHeading && <p className="mt-2 rounded-[3px] border-2 border-[#F59E0B] bg-[#FFF7E6] px-2 py-1.5 text-[10px] font-semibold text-[#92400E]">No contribution heading was confirmed; amounts may be blank and require review.</p>}
               </div>
             ))}
-            <p className="rounded-[3px] border-2 border-[#1E293B] bg-[#ECE6FD] px-2.5 py-2 text-[10px] font-semibold text-[#334155]">PDF extraction uses the PF EE contribution heading and the ESIC IP Contribution heading. Employer contribution columns are excluded.</p>
+            <p className="rounded-[3px] border-2 border-[#1E293B] bg-[#ECE6FD] px-2.5 py-2 text-[10px] font-semibold text-[#334155]">{settings.verificationScope === 'pf' ? 'PF-only run: use the Excel PF employee (EE) amount and the PF ECR employee contribution. Employer contribution columns are excluded.' : settings.verificationScope === 'esic' ? 'ESIC-only run: use the Excel ESIC employee amount and ESIC IP PDF contribution.' : 'Both contributions are checked: PF employee (EE) against PF ECR, and ESIC employee amount against ESIC IP PDF. Employer PF contribution columns are excluded.'}</p>
             </div>
           </div>}
         </section>
@@ -804,9 +863,9 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
             }`}
           >
             {uploadedIsCsv ? 'CSV' : 'Excel / CSV'}:{' '}
-            {uploadedDocs.excel ? `Loaded (${uploadedDocs.excel.recordCount})` : 'Optional'}
+            {uploadedDocs.excel ? `Loaded (${uploadedDocs.excel.recordCount})` : 'Required'}
           </span>
-          <span
+          {usePf && <span
             className={`px-2 py-0.5 rounded-[3px] border text-[10.5px] font-semibold ${
               uploadedDocs.epf
                 ? 'bg-[#E6F8F0] border-[#10B981] text-[#0F172A]'
@@ -814,8 +873,8 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
             }`}
           >
             EPF ECR: {uploadedDocs.epf ? `Loaded (${uploadedDocs.epf.recordCount})` : 'Not Loaded'}
-          </span>
-          <span
+          </span>}
+          {useEsic && <span
             className={`px-2 py-0.5 rounded-[3px] border text-[10.5px] font-semibold ${
               uploadedDocs.esic
                 ? 'bg-[#E6F8F0] border-[#10B981] text-[#0F172A]'
@@ -823,9 +882,9 @@ export const UploadDocumentsPage: React.FC<UploadDocumentsPageProps> = ({
             }`}
           >
             ESIC IP: {uploadedDocs.esic ? `Loaded (${uploadedDocs.esic.recordCount})` : 'Not Loaded'}
-          </span>
+          </span>}
         </div>
-        <button type="button" disabled={!canVerify || isVerifying || uploadingSlot !== null} onClick={handleTriggerVerification} title={!canVerify ? 'Upload a file with parsed rows before starting verification.' : undefined} className="inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#0E0E10] bg-[#9A7AF1] px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-[3px_3px_0px_#0E0E10] hover:bg-[#8965ec] disabled:cursor-not-allowed disabled:opacity-50">{isVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}<span>{isVerifying ? 'Verifying…' : 'Start Verification'}</span></button>
+        <button type="button" disabled={!canVerify || isVerifying || uploadingSlot !== null} onClick={handleTriggerVerification} title={!canVerify ? `Upload the payroll register and ${settings.verificationScope === 'pf' ? 'PF ECR PDF' : settings.verificationScope === 'esic' ? 'ESIC IP PDF' : 'both PF ECR and ESIC IP PDFs'} before starting.` : undefined} className="inline-flex items-center gap-1.5 rounded-[4px] border-2 border-[#0E0E10] bg-[#9A7AF1] px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-[3px_3px_0px_#0E0E10] hover:bg-[#8965ec] disabled:cursor-not-allowed disabled:opacity-50">{isVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}<span>{isVerifying ? 'Verifying…' : 'Start Verification'}</span></button>
       </div>
     </div>
   );

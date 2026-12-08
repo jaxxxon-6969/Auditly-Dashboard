@@ -6,12 +6,13 @@ import {
   UserCheck,
   Info,
 } from 'lucide-react';
-import { EmployeeAuditRecord, VerificationStatus } from '../types/audit';
+import { EmployeeAuditRecord, VerificationScope, VerificationStatus } from '../types/audit';
 import { StatusTag } from '../components/StatusTag';
 import { formatDiffINR, formatINR } from '../utils/formatters';
 
 interface ContributionVerificationPageProps {
   records: EmployeeAuditRecord[];
+  verificationScope: VerificationScope;
   activeFilter: 'All' | VerificationStatus;
   onFilterChange: (filter: 'All' | VerificationStatus) => void;
   selectedEmployeeId: string | null;
@@ -39,6 +40,7 @@ export const ContributionVerificationPage: React.FC<
   ContributionVerificationPageProps
 > = ({
   records,
+  verificationScope,
   activeFilter,
   onFilterChange,
   selectedEmployeeId,
@@ -53,6 +55,9 @@ export const ContributionVerificationPage: React.FC<
   readOnly = false,
 }) => {
   const [localSearch, setLocalSearch] = useState('');
+  const usePf = verificationScope !== 'esic';
+  const useEsic = verificationScope !== 'pf';
+  const visibleColumnCount = 2 + (usePf ? 3 : 0) + (useEsic ? 3 : 0);
 
   const effectiveSearch = (localSearch || globalSearch).trim().toLowerCase();
 
@@ -98,7 +103,7 @@ export const ContributionVerificationPage: React.FC<
       {/* Filter & Threshold Control Strip */}
       <div className="shrink-0 bg-[#FFFFFF] border-2 border-[#1E293B] rounded-[4px] px-2.5 py-2 shadow-[3px_3px_0px_#0E0E10] flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          {FILTER_OPTIONS.map((opt) => {
+          {FILTER_OPTIONS.filter((opt) => useEsic || opt !== 'Blank IP').map((opt) => {
             const isActive = activeFilter === opt;
             const count =
               opt === 'All'
@@ -143,10 +148,10 @@ export const ContributionVerificationPage: React.FC<
           <button
             type="button"
             onClick={() => { if (!readOnly) onGoToSettings?.(); }}
-            title="Adjust PF and IP difference limits in Settings"
+            title="Adjust the active contribution difference limits in Settings"
             className={`px-2 py-0.5 bg-[#F7F3F0] border border-[#1E293B] rounded-[3px] text-[10.5px] font-mono font-semibold text-[#0F172A] whitespace-nowrap ${readOnly ? 'cursor-default' : 'hover:bg-[#ECE6FD] cursor-pointer'}`}
           >
-            PF {formatINR(pfDifferenceThreshold)} · IP {formatINR(ipDifferenceThreshold)}
+            {usePf && <>PF {formatINR(pfDifferenceThreshold)}</>}{usePf && useEsic && ' · '}{useEsic && <>ESIC {formatINR(ipDifferenceThreshold)}</>}
           </button>
         </div>
       </div>
@@ -165,12 +170,12 @@ export const ContributionVerificationPage: React.FC<
               </span>
             </div>
             <div className="flex items-center gap-2.5 font-mono tabular-nums whitespace-nowrap shrink-0">
-              <span className="text-[#64748B]">
+              {usePf && <span className="text-[#64748B]">
                 EE Var: <strong className="text-[#F43F5E]">{formatINR(eeVarianceTotal)}</strong>
-              </span>
-              <span className="text-[#64748B]">
+              </span>}
+              {useEsic && <span className="text-[#64748B]">
                 IP Var: <strong className="text-[#F59E0B]">{formatINR(ipVarianceTotal)}</strong>
-              </span>
+              </span>}
             </div>
           </div>
 
@@ -178,20 +183,16 @@ export const ContributionVerificationPage: React.FC<
             <table className="w-full table-fixed border-collapse text-center">
               <thead className="sticky top-0 z-10 bg-[#F7F3F0] border-b-2 border-[#1E293B]">
                 <tr className="text-[9px] font-bold uppercase tracking-wider text-[#0F172A] whitespace-nowrap">
-                  <th className="w-[24%] py-1.5 px-2 text-left">Employee</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">Excel PF</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">PDF PF</th>
-                  <th className="w-[10.5%] py-1.5 px-1 text-center">PF Diff</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">Excel IP</th>
-                  <th className="w-[9.5%] py-1.5 px-1 text-center">PDF IP</th>
-                  <th className="w-[11.5%] py-1.5 px-1 text-center">IP Diff</th>
-                  <th className="w-[16%] py-1.5 px-1.5 text-center">Status</th>
+                  <th className={`${usePf && useEsic ? 'w-[24%]' : 'w-[34%]'} py-1.5 px-2 text-left`}>Employee</th>
+                  {usePf && <><th className="w-[9.5%] py-1.5 px-1 text-center">Excel PF EE</th><th className="w-[9.5%] py-1.5 px-1 text-center">PF PDF EE</th><th className="w-[10.5%] py-1.5 px-1 text-center">PF Diff</th></>}
+                  {useEsic && <><th className="w-[9.5%] py-1.5 px-1 text-center">Excel ESIC</th><th className="w-[9.5%] py-1.5 px-1 text-center">ESIC PDF</th><th className="w-[11.5%] py-1.5 px-1 text-center">ESIC Diff</th></>}
+                  <th className={`${usePf && useEsic ? 'w-[16%]' : usePf ? 'w-[36%]' : 'w-[35%]'} py-1.5 px-1.5 text-center`}>Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2DCD5] text-[9px]">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-[#64748B]">
+                    <td colSpan={visibleColumnCount} className="py-8 text-center text-[#64748B]">
                       No records match this verification filter.
                     </td>
                   </tr>
@@ -221,14 +222,15 @@ export const ContributionVerificationPage: React.FC<
                           </div>
                           <div className="text-[8.5px] font-mono text-[#64748B] truncate">
                             {rec.empCode}
-                            {!rec.uan && (
+                            {!(usePf ? rec.uan : rec.ipNumber) && (
                               <span className="ml-1 text-[#F59E0B] font-bold">
-                                · NO UAN
+                                · NO {usePf ? 'UAN' : 'IP'}
                               </span>
                             )}
                           </div>
                         </td>
 
+                        {usePf && <>
                         <td className={`${rowPad} px-1 text-center align-middle font-mono tabular-nums text-[#0F172A] whitespace-nowrap`}>
                           {rec.excelEE === null ? (
                             <span className="inline-flex items-center justify-center px-1 py-0.5 bg-[#F59E0B]/15 text-[#0F172A] border border-[#F59E0B] rounded-[2px] text-[8.5px] font-bold leading-none">
@@ -267,6 +269,8 @@ export const ContributionVerificationPage: React.FC<
                           )}
                         </td>
 
+                        </>}
+                        {useEsic && <>
                         <td className={`${rowPad} px-1 text-center align-middle font-mono tabular-nums text-[#0F172A] whitespace-nowrap`}>
                           {rec.excelIP === null ? (
                             <span className="inline-flex items-center justify-center px-1 py-0.5 bg-[#F59E0B]/15 text-[#0F172A] border border-[#F59E0B] rounded-[2px] text-[8.5px] font-bold leading-none">
@@ -305,6 +309,7 @@ export const ContributionVerificationPage: React.FC<
                           )}
                         </td>
 
+                        </>}
                         <td className={`${rowPad} px-1.5 text-center align-middle whitespace-nowrap`}>
                           <StatusTag status={rec.status} compact />
                         </td>
@@ -364,18 +369,18 @@ export const ContributionVerificationPage: React.FC<
 
                 {/* Identifier & Source Matrix */}
                 <div className="bg-[#F7F3F0] border border-[#E2DCD5] rounded-[4px] p-2 space-y-1 text-[10px]">
-                  <div className="flex items-center justify-between gap-1.5">
+                  {usePf && <div className="flex items-center justify-between gap-1.5">
                     <span className="text-[#64748B] shrink-0">UAN</span>
                     <span className="font-mono font-bold text-[#0F172A] truncate">
                       {inspectedRecord.uan ?? 'Unmapped'}
                     </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-1.5">
+                  </div>}
+                  {useEsic && <div className="flex items-center justify-between gap-1.5">
                     <span className="text-[#64748B] shrink-0">ESIC IP</span>
                     <span className="font-mono font-bold text-[#0F172A] truncate">
                       {inspectedRecord.ipNumber ?? 'Unmapped'}
                     </span>
-                  </div>
+                  </div>}
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="text-[#64748B] shrink-0">Confidence</span>
                     <span className="font-mono font-bold text-[#0F172A] tabular-nums">
@@ -389,8 +394,8 @@ export const ContributionVerificationPage: React.FC<
                 </div>
 
                 {/* Comparison Breakdown */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div className="p-1.5 border border-[#1E293B] rounded-[4px] bg-[#FDF9F6]">
+                <div className={`grid ${usePf && useEsic ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5`}>
+                  {usePf && <div className="p-1.5 border border-[#1E293B] rounded-[4px] bg-[#FDF9F6]">
                     <div className="text-[8.5px] font-bold uppercase text-[#64748B] mb-0.5">
                       EPF EE
                     </div>
@@ -412,8 +417,8 @@ export const ContributionVerificationPage: React.FC<
                         </strong>
                       </div>
                     </div>
-                  </div>
-                  <div className="p-1.5 border border-[#1E293B] rounded-[4px] bg-[#FDF9F6]">
+                  </div>}
+                  {useEsic && <div className="p-1.5 border border-[#1E293B] rounded-[4px] bg-[#FDF9F6]">
                     <div className="text-[8.5px] font-bold uppercase text-[#64748B] mb-0.5">
                       ESIC IP
                     </div>
@@ -435,7 +440,7 @@ export const ContributionVerificationPage: React.FC<
                         </strong>
                       </div>
                     </div>
-                  </div>
+                  </div>}
                 </div>
               </div>
 

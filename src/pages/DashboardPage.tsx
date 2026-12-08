@@ -23,6 +23,7 @@ import {
   EmployeeAuditRecord,
   NavRoute,
   UploadedDocState,
+  VerificationScope,
   VerificationStatus,
 } from '../types/audit';
 import { StatusTag } from '../components/StatusTag';
@@ -32,6 +33,7 @@ import { formatDiffINR, formatINR } from '../utils/formatters';
 interface DashboardPageProps {
   records: EmployeeAuditRecord[];
   uploadedDocs: Record<'excel' | 'epf' | 'esic', UploadedDocState | null>;
+  verificationScope: VerificationScope;
   periodId: string;
   currentMonthLabel: string;
   pfDifferenceThreshold: number;
@@ -47,6 +49,7 @@ interface DashboardPageProps {
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   records,
   uploadedDocs,
+  verificationScope,
   periodId,
   currentMonthLabel,
   pfDifferenceThreshold,
@@ -59,6 +62,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onInspectEmployee,
 }) => {
   const [snapshotTab, setSnapshotTab] = useState<'all' | 'flagged'>('all');
+  const usePf = verificationScope !== 'esic';
+  const useEsic = verificationScope !== 'pf';
+  const visibleColumnCount = 2 + (usePf ? 3 : 0) + (useEsic ? 3 : 0);
 
   const stats = useMemo(() => {
     const total = records.length;
@@ -71,15 +77,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
     const excelEETotal = records.reduce((acc, r) => acc + (r.excelEE ?? 0), 0);
     const epfEETotal = records.reduce((acc, r) => acc + (r.epfEE ?? 0), 0);
-    const excelIPTotal = records.reduce((acc, r) => acc + (r.excelIP ?? 0), 0);
-    const esicIPTotal = records.reduce((acc, r) => acc + (r.esicIP ?? 0), 0);
+    const excelIPTotal = useEsic ? records.reduce((acc, r) => acc + (r.excelIP ?? 0), 0) : 0;
+    const esicIPTotal = useEsic ? records.reduce((acc, r) => acc + (r.esicIP ?? 0), 0) : 0;
 
     const epfMatchedCount = records.filter(
       (r) => r.excelEE !== null && r.epfEE !== null && r.excelEE === r.epfEE
     ).length;
-    const esicMatchedCount = records.filter(
+    const esicMatchedCount = useEsic ? records.filter(
       (r) => r.excelIP !== null && r.esicIP !== null && r.excelIP === r.esicIP
-    ).length;
+    ).length : 0;
 
     const progressPct = total > 0 ? Math.round((matched / total) * 100) : 0;
 
@@ -99,7 +105,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       esicMatchedCount,
       progressPct,
     };
-  }, [records]);
+  }, [records, useEsic]);
 
   const amountAtRisk = useMemo(() => {
     const summarize = (kind: 'pf' | 'ip', threshold: number) => records.reduce(
@@ -129,18 +135,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     label: string;
     doc: UploadedDocState | null;
   }> = [
-    { key: 'excel', label: 'Excel file', doc: uploadedDocs.excel },
-    { key: 'epf', label: 'PF PDF', doc: uploadedDocs.epf },
-    { key: 'esic', label: 'IP PDF', doc: uploadedDocs.esic },
-  ];
+    { key: 'excel' as const, label: 'Excel file', doc: uploadedDocs.excel },
+    { key: 'epf' as const, label: 'PF PDF', doc: uploadedDocs.epf },
+    { key: 'esic' as const, label: 'ESIC PDF', doc: uploadedDocs.esic },
+  ].filter(({ key }) => key === 'excel' || (key === 'epf' && usePf) || (key === 'esic' && useEsic));
   const chartData = useMemo(
     () => [
       { name: 'Excel PF', amount: stats.excelEETotal, fill: '#0F172A' },
       { name: 'PDF PF', amount: stats.epfEETotal, fill: '#9A7AF1' },
       { name: 'Excel IP', amount: stats.excelIPTotal, fill: '#64748B' },
       { name: 'PDF IP', amount: stats.esicIPTotal, fill: '#10B981' },
-    ],
-    [stats]
+    ].filter((item) => item.name.includes('PF') ? usePf : useEsic),
+    [stats, usePf, useEsic]
   );
 
   const visibleRecords = useMemo(() => {
@@ -391,7 +397,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
           <div className="grid grid-cols-12 gap-2.5 items-center">
             <div className="col-span-7 space-y-1.5">
-              <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
+              {usePf && <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-bold text-[#0F172A] whitespace-nowrap">Excel PF / PDF PF</span>
                 <span className="font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                   {stats.total
@@ -401,8 +407,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <span className="font-mono font-bold text-[#10B981] tabular-nums whitespace-nowrap">
                   {stats.total ? `${stats.epfMatchedCount}/${stats.total}` : '— / —'}
                 </span>
-              </div>
-              <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
+              </div>}
+              {useEsic && <div className="px-2 py-1 bg-[#F7F3F0] border border-[#E2DCD5] rounded-[3px] flex items-center justify-between gap-2 text-[11px]">
                 <span className="font-bold text-[#0F172A] whitespace-nowrap">Excel IP / PDF IP</span>
                 <span className="font-mono text-[#64748B] tabular-nums whitespace-nowrap">
                   {stats.total
@@ -412,7 +418,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <span className="font-mono font-bold text-[#F59E0B] tabular-nums whitespace-nowrap">
                   {stats.total ? `${stats.esicMatchedCount}/${stats.total}` : '— / —'}
                 </span>
-              </div>
+              </div>}
             </div>
 
             <div className="col-span-5 h-[62px]">
@@ -487,7 +493,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </span>
               <ArrowUpRight className="w-3.5 h-3.5 text-[#64748B]" />
             </button>
-            <button
+            {useEsic && <button
               type="button"
               onClick={() => {
                 onSelectVerificationFilter('Blank IP');
@@ -501,7 +507,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 {stats.total ? stats.blankIp : '—'}
               </span>
               <ArrowUpRight className="w-3.5 h-3.5 text-[#64748B]" />
-            </button>
+            </button>}
             <button
               type="button"
               onClick={() => {
@@ -592,7 +598,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <XOctagon className="w-3.5 h-3.5 text-[#F43F5E]" />
               Amount at Risk
             </h2>
-            {amountAtRisk.pf.count + amountAtRisk.ip.count > 0 && (
+            {(usePf ? amountAtRisk.pf.count : 0) + (useEsic ? amountAtRisk.ip.count : 0) > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -613,9 +619,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <>
               <div className="grid gap-1.5">
                 {([
-                  ['PF', amountAtRisk.pf],
-                  ['IP', amountAtRisk.ip],
-                ] as const).map(([label, risk]) => (
+                  ...(usePf ? [['PF', amountAtRisk.pf] as const] : []),
+                  ...(useEsic ? [['IP', amountAtRisk.ip] as const] : []),
+                ]).map(([label, risk]) => (
                   <div key={label} className="flex items-center justify-between gap-2 px-2 py-1 bg-[#FBF7F4] border border-[#E2DCD5] rounded-[3px]">
                     <div className="min-w-0">
                       <div className="text-[10px] font-bold text-[#0F172A]">{label} difference</div>
@@ -628,7 +634,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 ))}
               </div>
               <div className="mt-1.5 text-[9px] text-[#64748B]">
-                Sum of absolute differences above PF ₹{pfDifferenceThreshold.toLocaleString('en-IN')} / IP ₹{ipDifferenceThreshold.toLocaleString('en-IN')} limits.
+                {usePf && useEsic
+                  ? `Sum of absolute differences above PF ₹${pfDifferenceThreshold.toLocaleString('en-IN')} / IP ₹${ipDifferenceThreshold.toLocaleString('en-IN')} limits.`
+                  : usePf
+                    ? `Sum of absolute PF differences above ₹${pfDifferenceThreshold.toLocaleString('en-IN')} limit.`
+                    : `Sum of absolute ESIC differences above ₹${ipDifferenceThreshold.toLocaleString('en-IN')} limit.`}
               </div>
             </>
           )}
@@ -685,20 +695,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <table className="w-full table-fixed border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-[#F7F3F0] border-b-2 border-[#1E293B]">
               <tr className="text-[9.5px] font-bold uppercase tracking-wider text-[#0F172A] whitespace-nowrap">
-                <th className="w-[21%] py-1.5 px-2.5 text-left">Employee Name</th>
-                <th className="w-[9%] py-1.5 px-1 text-center">Excel PF</th>
-                <th className="w-[9%] py-1.5 px-1 text-center">PDF PF</th>
-                <th className="w-[11%] py-1.5 px-1 text-center">PF Diff</th>
-                <th className="w-[9%] py-1.5 px-1 text-center">Excel IP</th>
-                <th className="w-[9%] py-1.5 px-1 text-center">PDF IP</th>
-                <th className="w-[13.5%] py-1.5 px-1 text-center">IP Diff</th>
-                <th className="w-[18.5%] py-1.5 px-2 text-center">Status</th>
+                <th className={`${usePf && useEsic ? 'w-[21%]' : 'w-[34%]'} py-1.5 px-2.5 text-left`}>Employee Name</th>
+                {usePf && <><th className="w-[9%] py-1.5 px-1 text-center">Excel PF EE</th><th className="w-[9%] py-1.5 px-1 text-center">PF PDF EE</th><th className="w-[11%] py-1.5 px-1 text-center">PF Diff</th></>}
+                {useEsic && <><th className="w-[9%] py-1.5 px-1 text-center">Excel ESIC</th><th className="w-[9%] py-1.5 px-1 text-center">ESIC PDF</th><th className="w-[13.5%] py-1.5 px-1 text-center">ESIC Diff</th></>}
+                <th className={`${usePf && useEsic ? 'w-[18.5%]' : usePf ? 'w-[37%]' : 'w-[34.5%]'} py-1.5 px-2 text-center`}>Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2DCD5] text-[10.5px]">
               {visibleRecords.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center text-xs text-[#64748B]">
+                  <td colSpan={visibleColumnCount} className="py-8 text-center text-xs text-[#64748B]">
                     {records.length === 0
                       ? 'No scanned employee rows yet. Upload an Attendance Excel or challan PDF to begin.'
                       : 'All employees matched — switch to "All" tab to inspect all verified records.'}
@@ -725,6 +731,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         {rec.empCode} · {rec.department}
                       </div>
                     </td>
+                    {usePf && <>
                     <td className="py-1.5 px-1 text-center align-middle font-mono tabular-nums text-[#0F172A] whitespace-nowrap">
                       {rec.excelEE === null ? (
                         <span className="inline-flex items-center justify-center px-1.5 py-0.5 bg-[#F59E0B]/15 text-[#0F172A] border border-[#F59E0B] rounded-[2px] text-[9px] font-bold leading-none">
@@ -760,6 +767,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         eeDiff.text
                       )}
                     </td>
+                    </>}
+                    {useEsic && <>
                     <td className="py-1.5 px-1 text-center align-middle font-mono tabular-nums text-[#0F172A] whitespace-nowrap">
                       {rec.excelIP === null ? (
                         <span className="inline-flex items-center justify-center px-1.5 py-0.5 bg-[#F59E0B]/15 text-[#0F172A] border border-[#F59E0B] rounded-[2px] text-[9px] font-bold leading-none">
@@ -795,6 +804,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         ipDiff.text
                       )}
                     </td>
+                    </>}
                     <td className="py-1.5 px-2 text-center align-middle whitespace-nowrap">
                       <StatusTag status={rec.status} compact />
                     </td>
@@ -803,7 +813,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               })}
               {visibleRecords.length > 120 && (
                 <tr className="bg-[#F7F3F0]">
-                  <td colSpan={8} className="py-2 px-3 text-center text-[11px] font-semibold text-[#0F172A]">
+                    <td colSpan={visibleColumnCount} className="py-2 px-3 text-center text-[11px] font-semibold text-[#0F172A]">
                     Showing first 120 of {visibleRecords.length.toLocaleString('en-IN')} records —{' '}
                     <button
                       type="button"

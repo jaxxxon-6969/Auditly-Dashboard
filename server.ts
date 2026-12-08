@@ -78,6 +78,7 @@ interface AuditRequest extends Request {
 }
 
 const DEFAULT_SETTINGS: AuditSettings = {
+  verificationScope: 'both',
   differenceThreshold: 0,
   pfDifferenceThreshold: 0,
   ipDifferenceThreshold: 0,
@@ -112,6 +113,10 @@ const normalizeAuditSettings = (saved?: Partial<AuditSettings> | null): AuditSet
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    verificationScope:
+      saved?.verificationScope === 'pf' || saved?.verificationScope === 'esic'
+        ? saved.verificationScope
+        : 'both',
     pfDifferenceThreshold: saved?.pfDifferenceThreshold ?? legacyThreshold,
     ipDifferenceThreshold: saved?.ipDifferenceThreshold ?? legacyThreshold,
   };
@@ -807,7 +812,19 @@ async function startServer() {
     if (!clientId) return;
     const ws = await getWorkspace(clientId, periodId);
 
-    const uploadedDocs = Object.values(ws.docs).filter((doc): doc is UploadedDocState => Boolean(doc));
+    const requiredSlots = settings.verificationScope === 'pf'
+      ? ['excel', 'epf'] as const
+      : settings.verificationScope === 'esic'
+        ? ['excel', 'esic'] as const
+        : ['excel', 'epf', 'esic'] as const;
+    const missingSlot = requiredSlots.find((slot) => !ws.docs[slot]);
+    if (missingSlot) {
+      const label = missingSlot === 'excel' ? 'Excel/CSV payroll register' : missingSlot === 'epf' ? 'PF ECR PDF' : 'ESIC IP PDF';
+      return res.status(400).json({ error: `${label} is required for ${settings.verificationScope === 'both' ? 'Both' : settings.verificationScope.toUpperCase()} verification.` });
+    }
+    const uploadedDocs = requiredSlots
+      .map((slot) => ws.docs[slot])
+      .filter((doc): doc is UploadedDocState => Boolean(doc));
     if (settings.requireParsedRowsBeforeVerification) {
       const emptyDoc = uploadedDocs.find((doc) => doc.recordCount === 0);
       if (emptyDoc) {
@@ -894,7 +911,10 @@ async function startServer() {
               flagReason: cr.flagReason,
             },
             settings,
-            { hasEpf, hasEsic }
+            {
+              hasEpf: hasEpf && settings.verificationScope !== 'esic',
+              hasEsic: hasEsic && settings.verificationScope !== 'pf',
+            }
           );
         }
         if (cr.flagReason.includes('rejected during manual review')) {
@@ -915,8 +935,20 @@ async function startServer() {
     }
 
     if (clientRecords) {
+      const usePf = settings.verificationScope !== 'esic';
+      const useEsic = settings.verificationScope !== 'pf';
       const updated = clientRecords.map((rec) =>
-        classifyRecordWithSettings(rec, settings, { hasEpf: true, hasEsic: true })
+        classifyRecordWithSettings(
+          {
+            ...rec,
+            excelEE: usePf ? rec.excelEE : null,
+            epfEE: usePf ? rec.epfEE : null,
+            excelIP: useEsic ? rec.excelIP : null,
+            esicIP: useEsic ? rec.esicIP : null,
+          },
+          settings,
+          { hasEpf: usePf, hasEsic: useEsic }
+        )
       );
       return res.json({
         hasRealData: false,

@@ -1780,7 +1780,8 @@ export function classifyRecordWithSettings(
   else if (
     rec.matchConfidence < 100 &&
     (rec.matchConfidence < settings.fuzzyNameThreshold ||
-      (settings.strictUanMatching && (!rec.uan || !rec.ipNumber)))
+      (settings.strictUanMatching &&
+        ((flags.hasEpf && !rec.uan) || (flags.hasEsic && !rec.ipNumber))))
   ) {
     status = 'Needs Review';
     if (
@@ -1814,9 +1815,9 @@ export function classifyRecordWithSettings(
   }
   // 6. No PDFs uploaded yet — scanned from Excel only
   else if (!flags.hasEpf && !flags.hasEsic) {
-    status = rec.excelIP === null && settings.flagBlankIpAsReview ? 'Blank IP' : 'Needs Review';
+    status = settings.verificationScope !== 'pf' && rec.excelIP === null && settings.flagBlankIpAsReview ? 'Blank IP' : 'Needs Review';
     flagReason =
-      'Scanned from Attendance / Salary Excel. Upload EPF ECR and/or ESIC IP PDFs to verify statutory contributions.';
+      'Scanned from Attendance / Salary Excel. Upload the selected statutory PDF to verify contributions.';
   }
   // 7. Numeric difference threshold check
   else if (
@@ -1872,7 +1873,9 @@ export function reconcileAuditData(params: {
   records: EmployeeAuditRecord[];
   manualCandidates: ManualMatchCandidate[];
 } {
-  const { excelRows, epfRows, esicRows, settings, hasExcel, hasEpf, hasEsic } = params;
+  const { excelRows, epfRows, esicRows, settings, hasExcel } = params;
+  const hasEpf = params.hasEpf && settings.verificationScope !== 'esic';
+  const hasEsic = params.hasEsic && settings.verificationScope !== 'pf';
 
   const epfByUan = new Map<string, number>();
   epfRows.forEach((r, idx) => {
@@ -2076,13 +2079,13 @@ export function reconcileAuditData(params: {
       attendanceDays: ex.attendanceDays,
       workingDays: ex.workingDays,
       grossWages: ex.grossWages,
-      excelEE: ex.excelEE,
+      excelEE: hasEpf ? ex.excelEE : null,
       epfEE: epfMatch
         ? epfMatch.epfEE
         : hasEpf && ex.excelEE === 0
           ? 0
           : null,
-      excelIP: ex.excelIP,
+      excelIP: hasEsic ? ex.excelIP : null,
       esicIP: esicMatch
         ? esicMatch.esicIP
         : hasEsic && ex.excelIP === 0
