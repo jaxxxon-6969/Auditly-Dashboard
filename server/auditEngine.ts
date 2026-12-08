@@ -1804,12 +1804,17 @@ export function classifyRecordWithSettings(
 ): EmployeeAuditRecord {
   const pfThreshold = settings.pfDifferenceThreshold ?? settings.differenceThreshold;
   const ipThreshold = settings.ipDifferenceThreshold ?? settings.differenceThreshold;
+  const pfZeroAmountsAgree =
+    flags.hasEpf && rec.excelEE === 0 && rec.epfEE === 0;
   if (
     rec.flagReason.startsWith('Manually approved match') &&
     rec.matchConfidence === 100
   ) {
-    const eeDiff =
-      rec.excelEE !== null && rec.epfEE !== null ? Math.abs(rec.excelEE - rec.epfEE) : 0;
+    const eeDiff = pfZeroAmountsAgree
+      ? 0
+      : rec.excelEE !== null && rec.epfEE !== null
+        ? Math.abs(rec.excelEE - rec.epfEE)
+        : 0;
     const ipDiff =
       rec.excelIP !== null && rec.esicIP !== null ? Math.abs(rec.excelIP - rec.esicIP) : 0;
     if (eeDiff <= pfThreshold && ipDiff <= ipThreshold) {
@@ -1817,8 +1822,11 @@ export function classifyRecordWithSettings(
     }
   }
 
-  const eeDiff =
-    rec.excelEE !== null && rec.epfEE !== null ? Math.abs(rec.excelEE - rec.epfEE) : null;
+  const eeDiff = pfZeroAmountsAgree
+    ? 0
+    : rec.excelEE !== null && rec.epfEE !== null
+      ? Math.abs(rec.excelEE - rec.epfEE)
+      : null;
   const ipDiff =
     rec.excelIP !== null && rec.esicIP !== null ? Math.abs(rec.excelIP - rec.esicIP) : null;
 
