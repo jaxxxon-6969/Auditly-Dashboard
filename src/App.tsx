@@ -55,8 +55,6 @@ const DEFAULT_SETTINGS: AuditSettings = {
   warnPeriodMismatch: true,
   uploadLargeFileWarningMb: 10,
   requireParsedRowsBeforeVerification: true,
-  requireWarningAcknowledgement: true,
-  requireHeadingConfirmationBeforeVerification: true,
   requireReviewerForSignOff: true,
   compactTableRows: false,
   showDemoBanner: false,

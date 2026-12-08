@@ -59,13 +59,12 @@ export async function removeAuditDocument(
 
 export async function runServerVerification(
   periodId: string,
-  settings: AuditSettings,
-  acknowledgements: { warningsReviewed?: boolean; headingsReviewed?: boolean } = {}
+  settings: AuditSettings
 ): Promise<ServerAuditResponse> {
   const res = await apiFetch('/api/audit/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ periodId, settings, acknowledgements }),
+    body: JSON.stringify({ periodId, settings }),
   });
   const data = await res.json();
   if (!res.ok) {

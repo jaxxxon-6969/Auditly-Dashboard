@@ -89,8 +89,6 @@ const DEFAULT_SETTINGS: AuditSettings = {
   warnPeriodMismatch: true,
   uploadLargeFileWarningMb: 10,
   requireParsedRowsBeforeVerification: true,
-  requireWarningAcknowledgement: true,
-  requireHeadingConfirmationBeforeVerification: true,
   requireReviewerForSignOff: true,
   compactTableRows: false,
   showDemoBanner: false,
@@ -816,14 +814,6 @@ async function startServer() {
         return res.status(400).json({ error: `${emptyDoc.fileName} has no parsed rows. Replace or remove it before verification.` });
       }
     }
-    if (settings.requireWarningAcknowledgement && uploadedDocs.some((doc) => (doc.warnings?.length ?? 0) > 0) && req.body?.acknowledgements?.warningsReviewed !== true) {
-      return res.status(400).json({ error: 'Review and acknowledge document warnings before verification.' });
-    }
-    const hasHeadingDiagnostics = uploadedDocs.some((doc) => Boolean(doc.parseDiagnostics?.sheets?.length || doc.parseDiagnostics?.pdf));
-    if (settings.requireHeadingConfirmationBeforeVerification && hasHeadingDiagnostics && req.body?.acknowledgements?.headingsReviewed !== true) {
-      return res.status(400).json({ error: 'Review detected contribution headings and sample values before verification.' });
-    }
-
     const hasExcel = Boolean(ws.docs.excel);
     const hasEpf = Boolean(ws.docs.epf);
     const hasEsic = Boolean(ws.docs.esic);

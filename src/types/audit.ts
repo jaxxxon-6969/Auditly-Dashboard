@@ -141,8 +141,6 @@ export interface AuditSettings {
   warnPeriodMismatch: boolean;
   uploadLargeFileWarningMb: number;
   requireParsedRowsBeforeVerification: boolean;
-  requireWarningAcknowledgement: boolean;
-  requireHeadingConfirmationBeforeVerification: boolean;
   requireReviewerForSignOff: boolean;
   compactTableRows: boolean;
   showDemoBanner: boolean;

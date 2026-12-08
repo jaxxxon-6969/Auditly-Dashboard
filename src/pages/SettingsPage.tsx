@@ -57,7 +57,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   };
 
   const toggleField = (
-    key: 'strictUanMatching' | 'flagBlankIpAsReview' | 'zeroContributionMissingPdfAsMatched' | 'warnDuplicateUploads' | 'warnPeriodMismatch' | 'requireParsedRowsBeforeVerification' | 'requireWarningAcknowledgement' | 'requireHeadingConfirmationBeforeVerification' | 'requireReviewerForSignOff' | 'compactTableRows' | 'showDemoBanner'
+    key: 'strictUanMatching' | 'flagBlankIpAsReview' | 'zeroContributionMissingPdfAsMatched' | 'warnDuplicateUploads' | 'warnPeriodMismatch' | 'requireParsedRowsBeforeVerification' | 'requireReviewerForSignOff' | 'compactTableRows' | 'showDemoBanner'
   ) => {
     onUpdateSettings({
       ...settings,
@@ -398,19 +398,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             </div>
 
             <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
-              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Sliders className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Heading Confirmation</h2><p className="text-[11px] text-[#64748B]">Review detected columns and sample values before matching.</p></div></div>
-              <label className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
-                <div><div className="text-xs font-bold text-[#0F172A]">Require heading confirmation</div><div className="text-[11px] text-[#64748B]">Confirm Excel and PDF contribution headings on the upload page.</div></div>
-                <input type="checkbox" checked={settings.requireHeadingConfirmationBeforeVerification} onChange={() => toggleField('requireHeadingConfirmationBeforeVerification')} className="w-4 h-4 accent-[#9A7AF1] cursor-pointer" />
-              </label>
-              <div className="rounded-[4px] border border-[#E2DCD5] bg-[#F7F3F0] p-2 text-[10px] text-[#475569]">PF PDF uses the EE employee contribution column. ESIC PDF uses the IP Contribution column. Excel prefers employee PF / ESIC headings and excludes employer amounts.</div>
+              <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><Sliders className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Heading Review</h2><p className="text-[11px] text-[#64748B]">Inspect detected columns and sample values on the upload page.</p></div></div>
+              <div className="rounded-[4px] border border-[#E2DCD5] bg-[#F7F3F0] p-2 text-[10px] text-[#475569]">Review is optional and does not block verification. PF PDF uses the EE employee contribution column. ESIC PDF uses the IP Contribution column. Excel prefers employee PF / ESIC headings and excludes employer amounts.</div>
             </section>
 
             <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
               <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#E6F8F0] border-2 border-[#10B981] flex items-center justify-center"><Check className="w-4 h-4 text-[#10B981]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Row Checks</h2><p className="text-[11px] text-[#64748B]">Validate parsed data before verification.</p></div></div>
               {([
                 ['requireParsedRowsBeforeVerification', 'Require rows to parse', 'Block verification if a file produces no records.'],
-                ['requireWarningAcknowledgement', 'Require warning acknowledgement', 'Review parser, duplicate, and period warnings first.'],
               ] as const).map(([key, title, description]) => (
                 <label key={key} className="flex items-center justify-between gap-3 p-2 bg-[#FDF9F6] border border-[#E2DCD5] rounded-[4px] cursor-pointer">
                   <div><div className="text-xs font-bold text-[#0F172A]">{title}</div><div className="text-[11px] text-[#64748B]">{description}</div></div>
@@ -514,9 +509,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <section className="bg-white border-2 border-[#1E293B] rounded-[4px] p-3 shadow-[3px_3px_0px_#0E0E10] space-y-2">
               <div className="flex items-center gap-2.5 pb-2 border-b border-[#E2DCD5]"><div className="w-8 h-8 rounded-[4px] bg-[#ECE6FD] border-2 border-[#1E293B] flex items-center justify-center"><ListChecks className="w-4 h-4 text-[#9A7AF1]" /></div><div><h2 className="font-display text-sm font-bold text-[#0F172A]">Verification Stages</h2><p className="text-[11px] text-[#64748B]">The audit’s validation and reconciliation flow.</p></div></div>
               {([
-                ['1', 'Data validation', settings.requireParsedRowsBeforeVerification || settings.requireHeadingConfirmationBeforeVerification],
+                ['1', 'Data validation', settings.requireParsedRowsBeforeVerification],
                 ['2', 'PF / IP reconciliation', true],
-                ['3', 'Exception review', settings.requireWarningAcknowledgement],
+                ['3', 'Exception review', false],
                 ['4', 'Final sign-off', settings.requireReviewerForSignOff],
               ] as const).map(([number, title, required]) => (
                 <div key={number} className="flex items-center gap-2 rounded-[4px] border border-[#E2DCD5] bg-[#FDF9F6] p-1.5">
