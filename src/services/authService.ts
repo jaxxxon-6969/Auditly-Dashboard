@@ -220,8 +220,10 @@ export async function createClientWorkspace(name: string, email: string): Promis
 
 export async function loadRemoteWorkspace(): Promise<unknown | null> {
   const response = await apiFetch('/api/workspace/state');
-  const result = (await response.json()) as { state?: unknown; error?: string };
-  if (!response.ok) throw new Error(result.error ?? 'The saved client workspace could not be loaded.');
+  const result = await readWorkspaceResponse<{ state?: unknown; error?: string }>(
+    response,
+    'The saved client workspace could not be loaded.'
+  );
   return result.state ?? null;
 }
 
@@ -232,7 +234,27 @@ export async function saveRemoteWorkspace(state: unknown): Promise<void> {
     body: JSON.stringify(state),
   });
   if (!response.ok) {
-    const result = (await response.json()) as { error?: string };
-    throw new Error(result.error ?? 'The client workspace could not be saved.');
+    await readWorkspaceResponse<{ error?: string }>(response, 'The client workspace could not be saved.');
   }
+}
+
+async function readWorkspaceResponse<T extends { error?: string }>(
+  response: Response,
+  fallbackMessage: string,
+): Promise<T> {
+  const body = await response.text();
+  const status = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`;
+  if (!body.trim()) {
+    throw new Error(`${fallbackMessage} (${status}; the server returned an empty response).`);
+  }
+
+  let result: T;
+  try {
+    result = JSON.parse(body) as T;
+  } catch {
+    throw new Error(`${fallbackMessage} (${status}; the server returned an invalid response).`);
+  }
+
+  if (!response.ok) throw new Error(result.error ?? `${fallbackMessage} (${status}).`);
+  return result;
 }

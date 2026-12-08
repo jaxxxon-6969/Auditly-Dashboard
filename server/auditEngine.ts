@@ -142,18 +142,65 @@ function levenshtein(a: string, b: string): number {
   return dp[n];
 }
 
-export function computeNameSimilarity(nameA: string, nameB: string): number {
-  const a = normalizePersonName(nameA);
-  const b = normalizePersonName(nameB);
+function levenshteinAtMost(a: string, b: string, maxDistance: number): number | null {
+  if (maxDistance < 0 || Math.abs(a.length - b.length) > maxDistance) return null;
+  if (maxDistance >= Math.max(a.length, b.length)) return levenshtein(a, b);
+
+  const infinity = maxDistance + 1;
+  let previous = Array.from({ length: b.length + 1 }, (_, j) =>
+    j <= maxDistance ? j : infinity,
+  );
+  for (let i = 1; i <= a.length; i++) {
+    const current = Array<number>(b.length + 1).fill(infinity);
+    if (i <= maxDistance) current[0] = i;
+    const start = Math.max(1, i - maxDistance);
+    const end = Math.min(b.length, i + maxDistance);
+    for (let j = start; j <= end; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + cost,
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length] <= maxDistance ? previous[b.length] : null;
+}
+
+interface PersonNameProfile {
+  normalized: string;
+  tokens: string[];
+  sorted: string;
+}
+
+function createPersonNameProfile(name: string): PersonNameProfile {
+  const normalized = normalizePersonName(name);
+  const tokens = normalized.split(' ').filter(Boolean);
+  return {
+    normalized,
+    tokens,
+    sorted: [...tokens].sort().join(' '),
+  };
+}
+
+function computeProfileSimilarity(
+  profileA: PersonNameProfile,
+  profileB: PersonNameProfile,
+  tokenDistanceCache?: Map<string, number>,
+  scoreFloor = 0,
+): number {
+  const a = profileA.normalized;
+  const b = profileB.normalized;
   if (!a || !b) return 0;
   if (a === b) return 100;
 
-  const tokensA = a.split(' ').filter(Boolean);
-  const tokensB = b.split(' ').filter(Boolean);
+  const tokensA = profileA.tokens;
+  const tokensB = profileB.tokens;
   if (tokensA.length === 0 || tokensB.length === 0) return 0;
 
-  const sortedA = [...tokensA].sort().join(' ');
-  const sortedB = [...tokensB].sort().join(' ');
+  const sortedA = profileA.sorted;
+  const sortedB = profileB.sorted;
   if (sortedA === sortedB) return 96;
 
   // Token overlap + initial prefix matching (handles First Last vs First Middle Last)
@@ -176,8 +223,19 @@ export function computeNameSimilarity(nameA: string, nameB: string): number {
           bestIdx = j;
         }
       } else {
-        const dist = levenshtein(ta, tb);
         const maxL = Math.max(ta.length, tb.length);
+        const scoreUpperBound = 1 - Math.abs(ta.length - tb.length) / maxL;
+        if (scoreUpperBound <= bestTokenScore) continue;
+
+        const cacheKey = ta < tb ? `${ta}\u0000${tb}` : `${tb}\u0000${ta}`;
+        let dist = tokenDistanceCache?.get(cacheKey);
+        if (dist === undefined) {
+          dist = levenshtein(ta, tb);
+          // Keep the per-run cache bounded for unusually large challans.
+          if (tokenDistanceCache && tokenDistanceCache.size < 50_000) {
+            tokenDistanceCache.set(cacheKey, dist);
+          }
+        }
         const sim = 1 - dist / maxL;
         if (sim >= 0.7 && sim > bestTokenScore) {
           bestTokenScore = sim;
@@ -204,18 +262,39 @@ export function computeNameSimilarity(nameA: string, nameB: string): number {
     }
   }
 
-  const distDirect = levenshtein(a, b);
-  const directScore = (1 - distDirect / Math.max(a.length, b.length)) * 100;
-  const distSorted = levenshtein(sortedA, sortedB);
-  const sortedScore = (1 - distSorted / Math.max(sortedA.length, sortedB.length)) * 100;
+  // The caller already has a current best candidate. Scores that cannot beat
+  // it do not need full-string edit-distance work.
+  let score = Math.max(tokenScore, subsetBonusScore, scoreFloor);
+  const nameLengthUpperBound =
+    (1 - Math.abs(a.length - b.length) / Math.max(a.length, b.length)) * 100;
+  if (nameLengthUpperBound > score) {
+    const maxLength = Math.max(a.length, b.length);
+    const maxUsefulDistance = Math.ceil(maxLength * (1 - score / 100)) - 1;
+    const distDirect = levenshteinAtMost(a, b, maxUsefulDistance);
+    if (distDirect !== null) {
+      score = Math.max(score, (1 - distDirect / maxLength) * 100);
+    }
+  }
+  if (nameLengthUpperBound > score) {
+    const maxLength = Math.max(sortedA.length, sortedB.length);
+    const maxUsefulDistance = Math.ceil(maxLength * (1 - score / 100)) - 1;
+    const distSorted = levenshteinAtMost(sortedA, sortedB, maxUsefulDistance);
+    if (distSorted !== null) {
+      score = Math.max(score, (1 - distSorted / maxLength) * 100);
+    }
+  }
 
-  let finalScore = Math.round(Math.max(tokenScore, subsetBonusScore, directScore, sortedScore));
+  let finalScore = Math.round(score);
   // If both names have 2+ words and fewer than 1.4 tokens actually matched (e.g. only shared first name "Prakash Gaud" vs "Prakash Saw"),
   // prevent string edit distance on the shared word from causing false-positive matches.
   if (minTokens >= 2 && matchedWeight < 1.4) {
     finalScore = Math.min(finalScore, 62);
   }
   return finalScore;
+}
+
+export function computeNameSimilarity(nameA: string, nameB: string): number {
+  return computeProfileSimilarity(createPersonNameProfile(nameA), createPersonNameProfile(nameB));
 }
 
 function isSummaryOrBlankName(name: string): boolean {
@@ -1887,6 +1966,14 @@ export function reconcileAuditData(params: {
     if (r.ipNumber && !esicByIp.has(r.ipNumber)) esicByIp.set(r.ipNumber, idx);
   });
 
+  // Normalize each name once. The fuzzy fallback can compare one payroll row
+  // against thousands of challan rows, so repeating normalization and token
+  // distances inside that loop adds avoidable work.
+  const excelNameProfiles = excelRows.map((row) => createPersonNameProfile(row.name));
+  const epfNameProfiles = hasEpf ? epfRows.map((row) => createPersonNameProfile(row.name)) : [];
+  const esicNameProfiles = hasEsic ? esicRows.map((row) => createPersonNameProfile(row.name)) : [];
+  const tokenDistanceCache = new Map<string, number>();
+
   const matchedEpfIdx = new Set<number>();
   const matchedEsicIdx = new Set<number>();
   const manualCandidates: ManualMatchCandidate[] = [];
@@ -1917,7 +2004,12 @@ export function reconcileAuditData(params: {
         let bestSim = 0;
         for (let rIdx = 0; rIdx < epfRows.length; rIdx++) {
           if (matchedEpfIdx.has(rIdx)) continue;
-          const sim = computeNameSimilarity(ex.name, epfRows[rIdx].name);
+          const sim = computeProfileSimilarity(
+            excelNameProfiles[i],
+            epfNameProfiles[rIdx],
+            tokenDistanceCache,
+            bestSim,
+          );
           if (sim > bestSim) {
             bestSim = sim;
             bestIdx = rIdx;
@@ -1988,7 +2080,12 @@ export function reconcileAuditData(params: {
         let bestSim = 0;
         for (let rIdx = 0; rIdx < esicRows.length; rIdx++) {
           if (matchedEsicIdx.has(rIdx)) continue;
-          const sim = computeNameSimilarity(ex.name, esicRows[rIdx].name);
+          const sim = computeProfileSimilarity(
+            excelNameProfiles[i],
+            esicNameProfiles[rIdx],
+            tokenDistanceCache,
+            bestSim,
+          );
           if (sim > bestSim) {
             bestSim = sim;
             bestIdx = rIdx;

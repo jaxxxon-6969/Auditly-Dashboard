@@ -25,13 +25,6 @@ import {
 } from './services/auditService';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
-import { DashboardPage } from './pages/DashboardPage';
-import { UploadDocumentsPage } from './pages/UploadDocumentsPage';
-import { EmployeeRecordsPage } from './pages/EmployeeRecordsPage';
-import { ContributionVerificationPage } from './pages/ContributionVerificationPage';
-import { ManualReviewPage } from './pages/ManualReviewPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
 import {
   AuditlyIdentity,
   ClientWorkspaceSummary,
@@ -42,6 +35,15 @@ import {
   saveRemoteWorkspace,
   selectClientWorkspace,
 } from './services/authService';
+
+// Load page-specific parsers, tables, and charts only when that page is opened.
+const DashboardPage = React.lazy(() => import('./pages/DashboardPage').then((page) => ({ default: page.DashboardPage })));
+const UploadDocumentsPage = React.lazy(() => import('./pages/UploadDocumentsPage').then((page) => ({ default: page.UploadDocumentsPage })));
+const EmployeeRecordsPage = React.lazy(() => import('./pages/EmployeeRecordsPage').then((page) => ({ default: page.EmployeeRecordsPage })));
+const ContributionVerificationPage = React.lazy(() => import('./pages/ContributionVerificationPage').then((page) => ({ default: page.ContributionVerificationPage })));
+const ManualReviewPage = React.lazy(() => import('./pages/ManualReviewPage').then((page) => ({ default: page.ManualReviewPage })));
+const ReportsPage = React.lazy(() => import('./pages/ReportsPage').then((page) => ({ default: page.ReportsPage })));
+const SettingsPage = React.lazy(() => import('./pages/SettingsPage').then((page) => ({ default: page.SettingsPage })));
 
 const DEFAULT_SETTINGS: AuditSettings = {
   verificationScope: 'both',
@@ -905,6 +907,7 @@ export default function App() {
           )}
 
           <main className={`flex-1 min-h-0 p-2.5 bg-[#FDF9F6] ${activeRoute === 'manual-review' ? 'overflow-y-auto' : 'overflow-hidden'}`}>
+            <React.Suspense fallback={<div role="status" className="border-2 border-[#1E293B] bg-white p-3 text-sm font-bold shadow-[3px_3px_0px_#0E0E10]">Loading page…</div>}>
             {activeRoute === 'dashboard' && (
               <DashboardPage
                 records={currentRecords}
@@ -1012,6 +1015,7 @@ export default function App() {
                 onResetDefaults={handleResetDefaultSettings}
               />
             )}
+            </React.Suspense>
           </main>
         </div>
 
