@@ -1827,11 +1827,14 @@ export function classifyRecordWithSettings(
   const normalizedEsicReason = (rec.esicReason ?? '').toLowerCase();
   const esicZeroNotDue =
     flags.hasEsic && rec.excelIP === 0 && rec.esicIP === null;
+  const esicZeroAmountsAgree =
+    flags.hasEsic && rec.excelIP === 0 && rec.esicIP === 0;
   const pfZeroNotDue =
     flags.hasEpf && rec.excelEE === 0 && rec.epfEE === null;
   const zeroAmountMissingPdf = esicZeroNotDue || pfZeroNotDue;
   const esicCoverageNeedsReview =
     !esicZeroNotDue &&
+    !esicZeroAmountsAgree &&
     (/out of coverage|doesnt belong|does not belong/.test(normalizedEsicReason) ||
       ((/no work|left service|on leave/.test(normalizedEsicReason)) && (rec.excelIP ?? 0) > 0));
 
