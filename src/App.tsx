@@ -39,6 +39,7 @@ import {
 // Load page-specific parsers, tables, and charts only when that page is opened.
 const DashboardPage = React.lazy(() => import('./pages/DashboardPage').then((page) => ({ default: page.DashboardPage })));
 const UploadDocumentsPage = React.lazy(() => import('./pages/UploadDocumentsPage').then((page) => ({ default: page.UploadDocumentsPage })));
+const IdentifierCorrectionPage = React.lazy(() => import('./pages/IdentifierCorrectionPage').then((page) => ({ default: page.IdentifierCorrectionPage })));
 const EmployeeRecordsPage = React.lazy(() => import('./pages/EmployeeRecordsPage').then((page) => ({ default: page.EmployeeRecordsPage })));
 const ContributionVerificationPage = React.lazy(() => import('./pages/ContributionVerificationPage').then((page) => ({ default: page.ContributionVerificationPage })));
 const ManualReviewPage = React.lazy(() => import('./pages/ManualReviewPage').then((page) => ({ default: page.ManualReviewPage })));
@@ -937,6 +938,8 @@ export default function App() {
                 onStartVerification={handleStartVerification}
               />
             )}
+
+            {activeRoute === 'identifier-correction' && <IdentifierCorrectionPage />}
 
             {activeRoute === 'employees' && (
               <EmployeeRecordsPage

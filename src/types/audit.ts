@@ -1,6 +1,7 @@
 export type NavRoute =
   | 'dashboard'
   | 'upload'
+  | 'identifier-correction'
   | 'employees'
   | 'verification'
   | 'manual-review'

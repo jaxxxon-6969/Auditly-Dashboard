@@ -20,6 +20,9 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pathToFileURL(workerPath).href;
 export interface ExcelEmployeeRow {
   rowIndex: number;
   worksheetName?: string;
+  sourceHeaderRow?: number;
+  uanColumnIndex?: number;
+  ipNumberColumnIndex?: number;
   empCode: string;
   name: string;
   department: string;
@@ -295,6 +298,237 @@ function computeProfileSimilarity(
 
 export function computeNameSimilarity(nameA: string, nameB: string): number {
   return computeProfileSimilarity(createPersonNameProfile(nameA), createPersonNameProfile(nameB));
+}
+
+export interface IdentifierCorrectionOption {
+  lineNumber: number;
+  name: string;
+  identifier: string;
+  confidence: number;
+}
+
+export interface IdentifierCorrectionPreviewRow {
+  key: string;
+  kind: 'uan' | 'ipNumber';
+  worksheetName: string;
+  rowIndex: number;
+  employeeName: string;
+  employeeCode: string;
+  currentValue: string | null;
+  candidates: IdentifierCorrectionOption[];
+  suggestedLineNumber: number | null;
+}
+
+export interface IdentifierCorrectionSelection {
+  kind: 'uan' | 'ipNumber';
+  worksheetName: string;
+  rowIndex: number;
+  lineNumber: number;
+}
+
+interface PdfIdentifierCandidate {
+  lineNumber: number;
+  name: string;
+  identifier: string | null;
+}
+
+export function buildIdentifierCorrectionPreview(
+  excelRows: ExcelEmployeeRow[],
+  epfRows: EpfEcrRow[],
+  esicRows: EsicIpRow[],
+): IdentifierCorrectionPreviewRow[] {
+  const preview: IdentifierCorrectionPreviewRow[] = [];
+  const tokenDistanceCache = new Map<string, number>();
+  const excelProfiles = excelRows.map((row) => createPersonNameProfile(row.name));
+
+  const addIdentifierMatches = (
+    kind: 'uan' | 'ipNumber',
+    sourceRows: PdfIdentifierCandidate[],
+    expectedLength: number,
+    readCurrent: (row: ExcelEmployeeRow) => string | null,
+  ) => {
+    const validSources = sourceRows
+      .map((row) => ({ ...row, identifier: normalizeIdDigits(row.identifier, expectedLength) }))
+      .filter((row): row is PdfIdentifierCandidate & { identifier: string } =>
+        typeof row.identifier === 'string' && row.identifier.length === expectedLength,
+      );
+    if (validSources.length === 0) return;
+
+    const sourceProfiles = validSources.map((row) => createPersonNameProfile(row.name));
+    const strongUsage = new Map<number, number>();
+    const rankedByEmployee: Array<{ employeeIndex: number; options: Array<IdentifierCorrectionOption & { sourceIndex: number }> }> = [];
+
+    excelRows.forEach((employee, employeeIndex) => {
+      const currentValue = readCurrent(employee);
+      if (currentValue && currentValue.length === expectedLength) return;
+
+      const top: Array<IdentifierCorrectionOption & { sourceIndex: number }> = [];
+      validSources.forEach((source, sourceIndex) => {
+        const scoreFloor = top.length === 5 ? Math.max(54, top[4].confidence - 1) : 54;
+        const confidence = computeProfileSimilarity(
+          excelProfiles[employeeIndex],
+          sourceProfiles[sourceIndex],
+          tokenDistanceCache,
+          scoreFloor,
+        );
+        if (top.length === 5 && confidence <= scoreFloor) return;
+        if (confidence >= 95) {
+          strongUsage.set(sourceIndex, (strongUsage.get(sourceIndex) ?? 0) + 1);
+        }
+        if (confidence < 55) return;
+        top.push({
+          lineNumber: source.lineNumber,
+          name: source.name,
+          identifier: source.identifier,
+          confidence,
+          sourceIndex,
+        });
+        top.sort((a, b) => b.confidence - a.confidence || a.lineNumber - b.lineNumber);
+        if (top.length > 5) top.pop();
+      });
+      rankedByEmployee.push({ employeeIndex, options: top });
+    });
+
+    for (const { employeeIndex, options } of rankedByEmployee) {
+      const employee = excelRows[employeeIndex];
+      const worksheetName = employee.worksheetName ?? 'Sheet1';
+      const suggested = options[0];
+      const uniqueExactSuggestion = Boolean(
+        suggested &&
+        suggested.confidence >= 95 &&
+        (options[1]?.confidence ?? 0) < 95 &&
+        strongUsage.get(suggested.sourceIndex) === 1,
+      );
+      preview.push({
+        key: JSON.stringify([kind, worksheetName, employee.rowIndex]),
+        kind,
+        worksheetName,
+        rowIndex: employee.rowIndex,
+        employeeName: employee.name,
+        employeeCode: employee.empCode,
+        currentValue: readCurrent(employee),
+        candidates: options.map(({ sourceIndex: _sourceIndex, ...option }) => option),
+        suggestedLineNumber: uniqueExactSuggestion ? suggested!.lineNumber : null,
+      });
+    }
+  };
+
+  addIdentifierMatches(
+    'uan',
+    epfRows.map((row) => ({ lineNumber: row.lineNumber, name: row.name, identifier: row.uan })),
+    12,
+    (row) => row.uan,
+  );
+  addIdentifierMatches(
+    'ipNumber',
+    esicRows.map((row) => ({ lineNumber: row.lineNumber, name: row.name, identifier: row.ipNumber })),
+    10,
+    (row) => row.ipNumber,
+  );
+
+  return preview;
+}
+
+export function buildCorrectedIdentifierWorkbook(
+  excelBuffer: Buffer,
+  fileName: string,
+  epfRows: EpfEcrRow[],
+  esicRows: EsicIpRow[],
+  selections: IdentifierCorrectionSelection[],
+): Buffer {
+  const excelRows = parseAttendanceExcel(excelBuffer, fileName).rows;
+  if (excelRows.length === 0) throw new Error('No employee rows could be read from the payroll file.');
+  if (selections.length === 0) throw new Error('Select at least one identifier match before downloading.');
+
+  const excelRowsByKey = new Map(
+    excelRows.map((row) => [JSON.stringify([row.worksheetName ?? 'Sheet1', row.rowIndex]), row]),
+  );
+  const epfByLine = new Map(epfRows.map((row) => [row.lineNumber, row]));
+  const esicByLine = new Map(esicRows.map((row) => [row.lineNumber, row]));
+  const usedPdfRows = new Set<string>();
+  const workbook = XLSX.read(excelBuffer, { type: 'buffer', cellDates: true });
+  const columnPlans = new Map<string, {
+    nextColumn: number;
+    uanColumn: number | null;
+    ipColumn: number | null;
+    headerRow: number;
+  }>();
+  let updatedCount = 0;
+
+  const setCell = (sheet: XLSX.WorkSheet, rowIndex: number, columnIndex: number, value: string) => {
+    const cellAddress = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex });
+    sheet[cellAddress] = { t: 's', v: value };
+    const range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
+    range.s.r = Math.min(range.s.r, rowIndex);
+    range.s.c = Math.min(range.s.c, columnIndex);
+    range.e.r = Math.max(range.e.r, rowIndex);
+    range.e.c = Math.max(range.e.c, columnIndex);
+    sheet['!ref'] = XLSX.utils.encode_range(range);
+  };
+
+  for (const selection of selections) {
+    if (selection.kind !== 'uan' && selection.kind !== 'ipNumber') {
+      throw new Error('An identifier selection is invalid. Refresh the preview and try again.');
+    }
+    const sourceKey = JSON.stringify([selection.kind, selection.lineNumber]);
+    if (usedPdfRows.has(sourceKey)) {
+      throw new Error('A PDF record was selected for more than one employee. Review the selections and try again.');
+    }
+
+    const employee = excelRowsByKey.get(JSON.stringify([selection.worksheetName, selection.rowIndex]));
+    if (!employee) throw new Error('An employee row could not be found in the uploaded workbook. Upload the file again.');
+    const expectedLength = selection.kind === 'uan' ? 12 : 10;
+    const currentIdentifier = selection.kind === 'uan' ? employee.uan : employee.ipNumber;
+    if (currentIdentifier && currentIdentifier.length === expectedLength) continue;
+
+    const pdfName = selection.kind === 'uan'
+      ? epfByLine.get(selection.lineNumber)?.name
+      : esicByLine.get(selection.lineNumber)?.name;
+    const rawIdentifier = selection.kind === 'uan'
+      ? epfByLine.get(selection.lineNumber)?.uan
+      : esicByLine.get(selection.lineNumber)?.ipNumber;
+    const identifier = normalizeIdDigits(rawIdentifier, expectedLength);
+    if (!pdfName || !identifier || identifier.length !== expectedLength) {
+      throw new Error('The selected PDF record has no valid identifier. Refresh the preview and choose another match.');
+    }
+    if (computeNameSimilarity(employee.name, pdfName) < 55) {
+      throw new Error('The selected PDF name does not match the payroll employee closely enough.');
+    }
+
+    const worksheetName = employee.worksheetName ?? 'Sheet1';
+    const sheet = workbook.Sheets[worksheetName];
+    if (!sheet) throw new Error(`Could not find the ${worksheetName} worksheet in the uploaded workbook.`);
+    usedPdfRows.add(sourceKey);
+
+    let plan = columnPlans.get(worksheetName);
+    if (!plan) {
+      const range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : { e: { c: -1 } };
+      plan = {
+        nextColumn: range.e.c + 1,
+        uanColumn: employee.uanColumnIndex !== undefined && employee.uanColumnIndex >= 0 ? employee.uanColumnIndex : null,
+        ipColumn: employee.ipNumberColumnIndex !== undefined && employee.ipNumberColumnIndex >= 0 ? employee.ipNumberColumnIndex : null,
+        headerRow: Math.max(0, (employee.sourceHeaderRow ?? 1) - 1),
+      };
+      columnPlans.set(worksheetName, plan);
+    }
+
+    let columnIndex = selection.kind === 'uan' ? plan.uanColumn : plan.ipColumn;
+    if (columnIndex === null) {
+      columnIndex = plan.nextColumn++;
+      if (selection.kind === 'uan') plan.uanColumn = columnIndex;
+      else plan.ipColumn = columnIndex;
+      setCell(sheet, plan.headerRow, columnIndex, selection.kind === 'uan' ? 'UAN' : 'IP Number');
+    }
+    setCell(sheet, employee.rowIndex - 1, columnIndex, identifier);
+    updatedCount += 1;
+  }
+
+  if (updatedCount === 0) throw new Error('No identifiers needed updating; valid existing identifiers were left unchanged.');
+  return XLSX.write(workbook, {
+    type: 'buffer',
+    bookType: 'xlsx',
+    cellStyles: true,
+  }) as Buffer;
 }
 
 function isSummaryOrBlankName(name: string): boolean {
@@ -987,6 +1221,10 @@ export function parseAttendanceExcel(
 
     parsed.push({
       rowIndex: r + 1,
+      worksheetName: bestSheetName || undefined,
+      sourceHeaderRow: headerIdx + 1,
+      uanColumnIndex: uanCol,
+      ipNumberColumnIndex: ipNumberCol,
       empCode,
       name: rawName,
       department,

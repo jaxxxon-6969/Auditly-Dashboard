@@ -17,6 +17,7 @@ interface TopHeaderProps {
 const PAGE_TITLES: Record<NavRoute, string> = {
   dashboard: 'Dashboard Overview',
   upload: 'Upload Documents',
+  'identifier-correction': 'Identifier Correction',
   employees: 'Employee Records',
   verification: 'Contribution Verification',
   'manual-review': 'Manual Review',

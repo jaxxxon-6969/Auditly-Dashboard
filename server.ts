@@ -31,6 +31,8 @@ import type {
 import {
   classifyRecordWithSettings,
   parseAttendanceExcel,
+  buildIdentifierCorrectionPreview,
+  buildCorrectedIdentifierWorkbook,
   detectPayrollPeriod,
   parseEpfEcrPdf,
   parseEsicIpPdf,
@@ -41,6 +43,7 @@ import type {
   EpfEcrRow,
   EsicIpRow,
   ExcelEmployeeRow,
+  IdentifierCorrectionSelection,
 } from './server/auditEngine.ts';
 
 interface PeriodAuditWorkspace {
@@ -519,6 +522,83 @@ async function startServer() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save the workspace.';
       return response.status(500).json({ error: message });
+    }
+  }));
+
+  const identifierCorrectionUpload = upload.fields([
+    { name: 'excel', maxCount: 1 },
+    { name: 'pf', maxCount: 1 },
+    { name: 'esic', maxCount: 1 },
+  ]);
+
+  app.post('/api/identifier-correction/preview', identifierCorrectionUpload, asyncRoute(async (request, res) => {
+    const req = request as AuditRequest;
+    if (!req.auditIdentity) return res.status(403).json({ error: 'Sign in as an auditor to correct payroll identifiers.' });
+    const clientId = await getClientIdForRequest(req, res);
+    if (!clientId) return;
+
+    const files = request.files as Record<string, Express.Multer.File[] | undefined>;
+    const excelFile = files?.excel?.[0];
+    const pfFile = files?.pf?.[0];
+    const esicFile = files?.esic?.[0];
+    if (!excelFile) return res.status(400).json({ error: 'Upload the payroll Excel file first.' });
+    if (!pfFile && !esicFile) return res.status(400).json({ error: 'Upload at least one PF or ESIC PDF.' });
+
+    try {
+      const excelRows = parseAttendanceExcel(excelFile.buffer, excelFile.originalname).rows;
+      if (excelRows.length === 0) {
+        return res.status(400).json({ error: 'No employee rows could be read from the payroll file. Check that it has an employee name column.' });
+      }
+      const epfRows = pfFile ? (await parseEpfEcrPdf(pfFile.buffer)).rows : [];
+      const esicRows = esicFile ? (await parseEsicIpPdf(esicFile.buffer)).rows : [];
+      const rows = buildIdentifierCorrectionPreview(excelRows, epfRows, esicRows);
+      return res.json({
+        rows,
+        summary: {
+          employees: excelRows.length,
+          needsCorrection: rows.length,
+          suggested: rows.filter((row) => row.suggestedLineNumber !== null).length,
+          needsReview: rows.filter((row) => row.suggestedLineNumber === null && row.candidates.length > 0).length,
+          noMatch: rows.filter((row) => row.candidates.length === 0).length,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not analyze the uploaded files.';
+      return res.status(400).json({ error: message });
+    }
+  }));
+
+  app.post('/api/identifier-correction/export', identifierCorrectionUpload, asyncRoute(async (request, res) => {
+    const req = request as AuditRequest;
+    if (!req.auditIdentity) return res.status(403).json({ error: 'Sign in as an auditor to correct payroll identifiers.' });
+    const clientId = await getClientIdForRequest(req, res);
+    if (!clientId) return;
+
+    const files = request.files as Record<string, Express.Multer.File[] | undefined>;
+    const excelFile = files?.excel?.[0];
+    const pfFile = files?.pf?.[0];
+    const esicFile = files?.esic?.[0];
+    if (!excelFile) return res.status(400).json({ error: 'Upload the payroll Excel file again before downloading.' });
+
+    try {
+      const selections = JSON.parse(String(request.body?.selections ?? '[]')) as IdentifierCorrectionSelection[];
+      const epfRows = pfFile ? (await parseEpfEcrPdf(pfFile.buffer)).rows : [];
+      const esicRows = esicFile ? (await parseEsicIpPdf(esicFile.buffer)).rows : [];
+      const workbookBuffer = buildCorrectedIdentifierWorkbook(
+        excelFile.buffer,
+        excelFile.originalname,
+        epfRows,
+        esicRows,
+        selections,
+      );
+      const baseName = path.basename(excelFile.originalname).replace(/\.(xlsx|xls|csv)$/i, '');
+      const downloadName = `${baseName || 'payroll'}-identifiers-corrected.xlsx`;
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`);
+      return res.send(workbookBuffer);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create the corrected workbook.';
+      return res.status(400).json({ error: message });
     }
   }));
 
