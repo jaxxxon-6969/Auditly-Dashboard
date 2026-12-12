@@ -545,14 +545,42 @@ async function startServer() {
     if (!pfFile && !esicFile) return res.status(400).json({ error: 'Upload at least one PF or ESIC PDF.' });
 
     try {
+      const requestStartedAt = Date.now();
+      console.info('[identifier-correction] Preview started', {
+        excelBytes: excelFile.size,
+        pfBytes: pfFile?.size ?? 0,
+        esicBytes: esicFile?.size ?? 0,
+      });
+      const excelParseStartedAt = Date.now();
       const excelRows = parseIdentifierCorrectionWorkbook(excelFile.buffer, excelFile.originalname).rows;
+      console.info('[identifier-correction] Payroll workbook parsed', {
+        employeeRows: excelRows.length,
+        elapsedMs: Date.now() - excelParseStartedAt,
+      });
       if (excelRows.length === 0) {
         return res.status(400).json({ error: 'No employee rows could be read from the payroll file. Check that it has an employee name column.' });
       }
+      const pfParseStartedAt = Date.now();
       const epfRows = pfFile ? (await parseEpfEcrPdf(pfFile.buffer)).rows : [];
+      console.info('[identifier-correction] PF PDF parsed', {
+        records: epfRows.length,
+        elapsedMs: Date.now() - pfParseStartedAt,
+      });
+      const esicParseStartedAt = Date.now();
       const esicRows = esicFile ? (await parseEsicIpPdf(esicFile.buffer)).rows : [];
+      console.info('[identifier-correction] ESIC PDF parsed', {
+        records: esicRows.length,
+        elapsedMs: Date.now() - esicParseStartedAt,
+      });
       const scope = { uan: Boolean(pfFile), ipNumber: Boolean(esicFile) };
+      const matchingStartedAt = Date.now();
       const previewRows = buildIdentifierCorrectionPreview(excelRows, epfRows, esicRows, scope);
+      console.info('[identifier-correction] Name matching completed', {
+        resultRows: previewRows.length,
+        matchedRows: previewRows.filter((row) => row.suggestedLineNumber !== null).length,
+        matchingElapsedMs: Date.now() - matchingStartedAt,
+        totalElapsedMs: Date.now() - requestStartedAt,
+      });
       const rows = previewRows.map(({ key, kind, worksheetName, rowIndex, employeeName, suggestedLineNumber }) => ({
         key,
         kind,
@@ -563,6 +591,7 @@ async function startServer() {
       }));
       return res.json({ rows });
     } catch (error) {
+      console.error('[identifier-correction] Preview failed', error);
       const message = error instanceof Error ? error.message : 'Could not analyze the uploaded files.';
       return res.status(400).json({ error: message });
     }

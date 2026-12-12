@@ -349,16 +349,79 @@ export function buildIdentifierCorrectionPreview(
         typeof row.identifier === 'string' && row.identifier.length === expectedLength,
       );
     const sourceProfiles = validSources.map((row) => createPersonNameProfile(row.name));
+    const sourceTokenSets = sourceProfiles.map((profile) => new Set(profile.tokens));
+    const sourceInitialSignatures = sourceProfiles.map((profile) => profile.tokens.map((token) => token[0]).sort().join(''));
+    const sourceInitialPairs = sourceProfiles.map((profile) => {
+      const initials = Array.from(new Set(profile.tokens.map((token) => token[0]))).sort();
+      const pairs = new Set<string>();
+      for (let left = 0; left < initials.length; left += 1) {
+        for (let right = left + 1; right < initials.length; right += 1) pairs.add(`${initials[left]}${initials[right]}`);
+      }
+      return pairs;
+    });
+    const sourcesByCanonicalName = new Map<string, number[]>();
+    const sourcesByToken = new Map<string, number[]>();
+    const sourcesByInitialSignature = new Map<string, number[]>();
+    const sourcesByInitialPair = new Map<string, number[]>();
+    const addToIndex = (index: Map<string, number[]>, key: string, sourceIndex: number) => {
+      if (!key) return;
+      const sourceIndexes = index.get(key) ?? [];
+      sourceIndexes.push(sourceIndex);
+      index.set(key, sourceIndexes);
+    };
+    const initialPairKeys = (profile: PersonNameProfile): string[] => {
+      const initials = Array.from(new Set(profile.tokens.map((token) => token[0]))).sort();
+      const keys: string[] = [];
+      for (let left = 0; left < initials.length; left += 1) {
+        for (let right = left + 1; right < initials.length; right += 1) keys.push(`${initials[left]}${initials[right]}`);
+      }
+      return keys;
+    };
+    sourceProfiles.forEach((profile, sourceIndex) => {
+      addToIndex(sourcesByCanonicalName, profile.sorted, sourceIndex);
+      addToIndex(sourcesByInitialSignature, sourceInitialSignatures[sourceIndex], sourceIndex);
+      for (const token of sourceTokenSets[sourceIndex]) addToIndex(sourcesByToken, token, sourceIndex);
+      for (const pair of sourceInitialPairs[sourceIndex]) addToIndex(sourcesByInitialPair, pair, sourceIndex);
+    });
     const rankedByEmployee: Array<{ employeeIndex: number; options: Array<IdentifierCorrectionOption & { sourceIndex: number }> }> = [];
 
     excelRows.forEach((employee, employeeIndex) => {
       const currentValue = readCurrent(employee);
+      const employeeProfile = excelProfiles[employeeIndex];
+      const employeeTokenSet = new Set(employeeProfile.tokens);
+      const employeeInitialSignature = employeeProfile.tokens.map((token) => token[0]).sort().join('');
+      const employeePairKeys = initialPairKeys(employeeProfile);
+      const possibleSourceIndexes = new Set<number>();
+      const addPossible = (sourceIndexes: number[] | undefined) => sourceIndexes?.forEach((sourceIndex) => possibleSourceIndexes.add(sourceIndex));
+      addPossible(sourcesByCanonicalName.get(employeeProfile.sorted));
+      addPossible(sourcesByInitialSignature.get(employeeInitialSignature));
+      for (const token of employeeTokenSet) addPossible(sourcesByToken.get(token));
+      for (const pair of employeePairKeys) addPossible(sourcesByInitialPair.get(pair));
 
+      const candidateIndexes = Array.from(possibleSourceIndexes).filter((sourceIndex) => {
+        const sourceProfile = sourceProfiles[sourceIndex];
+        if (sourceProfile.sorted === employeeProfile.sorted || sourceProfile.normalized === employeeProfile.normalized) return true;
+        if (sourceInitialSignatures[sourceIndex] === employeeInitialSignature) return true;
+        let sharedTokens = 0;
+        for (const token of employeeTokenSet) if (sourceTokenSets[sourceIndex].has(token)) sharedTokens += 1;
+        if (sharedTokens >= 2) return true;
+        let sharedInitialPairs = 0;
+        for (const pair of employeePairKeys) {
+          if (sourceInitialPairs[sourceIndex].has(pair)) sharedInitialPairs += 1;
+        }
+        return sharedInitialPairs >= 2;
+      });
       const top: Array<IdentifierCorrectionOption & { sourceIndex: number }> = [];
-      validSources.forEach((source, sourceIndex) => {
+      // A very broad name bucket is safer to leave unmatched than to score exhaustively.
+      if (candidateIndexes.length > 250) {
+        rankedByEmployee.push({ employeeIndex, options: top });
+        return;
+      }
+      candidateIndexes.forEach((sourceIndex) => {
+        const source = validSources[sourceIndex];
         const scoreFloor = top.length === 5 ? Math.max(54, top[4].confidence - 1) : 54;
         const confidence = computeProfileSimilarity(
-          excelProfiles[employeeIndex],
+          employeeProfile,
           sourceProfiles[sourceIndex],
           tokenDistanceCache,
           scoreFloor,
@@ -387,6 +450,9 @@ export function buildIdentifierCorrectionPreview(
         strongCandidatesBySource.set(option.sourceIndex, candidates);
       }
     }
+    for (const candidates of strongCandidatesBySource.values()) {
+      candidates.sort((a, b) => b.confidence - a.confidence);
+    }
 
     for (const { employeeIndex, options } of rankedByEmployee) {
       const employee = excelRows[employeeIndex];
@@ -398,7 +464,7 @@ export function buildIdentifierCorrectionPreview(
         suggested.confidence - (options[1]?.confidence ?? 0) >= 8,
       );
       const sourceCandidates = suggested
-        ? (strongCandidatesBySource.get(suggested.sourceIndex) ?? []).sort((a, b) => b.confidence - a.confidence)
+        ? (strongCandidatesBySource.get(suggested.sourceIndex) ?? [])
         : [];
       const sourceBelongsUniquelyToEmployee = Boolean(
         suggested &&
