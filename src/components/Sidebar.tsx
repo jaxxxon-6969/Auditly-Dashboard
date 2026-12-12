@@ -53,7 +53,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     : [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
         { id: 'upload', label: 'Upload Documents', icon: UploadCloud },
-        { id: 'identifier-correction', label: 'Identifier Correction', icon: FileSpreadsheet },
         { id: 'employees', label: 'Employee Records', icon: Users },
         { id: 'verification', label: 'Verification Grid', icon: GitCompareArrows, badge: flaggedCount, badgeTone: 'lilac' },
         { id: 'manual-review', label: 'Manual Review', icon: UserCheck, badge: pendingReviewCount, badgeTone: 'amber' },
@@ -132,6 +131,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {primaryNav.map(renderItem)}
           </nav>
         </div>
+
+        {!clientViewer && (
+          <div>
+            <div className="px-2.5 mb-1 text-[9.5px] font-bold uppercase tracking-[0.12em] text-[#64748B]">
+              PDF → EXCEL EDIT
+            </div>
+            <nav className="space-y-1" aria-label="PDF to Excel tools">
+              {renderItem({ id: 'identifier-correction', label: 'Identifier Correction', icon: FileSpreadsheet })}
+            </nav>
+          </div>
+        )}
 
         <div className="mx-2 border-t border-[#1E293B]" />
 

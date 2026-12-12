@@ -31,6 +31,7 @@ import type {
 import {
   classifyRecordWithSettings,
   parseAttendanceExcel,
+  parseIdentifierCorrectionWorkbook,
   buildIdentifierCorrectionPreview,
   buildCorrectedIdentifierWorkbook,
   detectPayrollPeriod,
@@ -43,7 +44,6 @@ import type {
   EpfEcrRow,
   EsicIpRow,
   ExcelEmployeeRow,
-  IdentifierCorrectionSelection,
 } from './server/auditEngine.ts';
 
 interface PeriodAuditWorkspace {
@@ -545,23 +545,23 @@ async function startServer() {
     if (!pfFile && !esicFile) return res.status(400).json({ error: 'Upload at least one PF or ESIC PDF.' });
 
     try {
-      const excelRows = parseAttendanceExcel(excelFile.buffer, excelFile.originalname).rows;
+      const excelRows = parseIdentifierCorrectionWorkbook(excelFile.buffer, excelFile.originalname).rows;
       if (excelRows.length === 0) {
         return res.status(400).json({ error: 'No employee rows could be read from the payroll file. Check that it has an employee name column.' });
       }
       const epfRows = pfFile ? (await parseEpfEcrPdf(pfFile.buffer)).rows : [];
       const esicRows = esicFile ? (await parseEsicIpPdf(esicFile.buffer)).rows : [];
-      const rows = buildIdentifierCorrectionPreview(excelRows, epfRows, esicRows);
-      return res.json({
-        rows,
-        summary: {
-          employees: excelRows.length,
-          needsCorrection: rows.length,
-          suggested: rows.filter((row) => row.suggestedLineNumber !== null).length,
-          needsReview: rows.filter((row) => row.suggestedLineNumber === null && row.candidates.length > 0).length,
-          noMatch: rows.filter((row) => row.candidates.length === 0).length,
-        },
-      });
+      const scope = { uan: Boolean(pfFile), ipNumber: Boolean(esicFile) };
+      const previewRows = buildIdentifierCorrectionPreview(excelRows, epfRows, esicRows, scope);
+      const rows = previewRows.map(({ key, kind, worksheetName, rowIndex, employeeName, suggestedLineNumber }) => ({
+        key,
+        kind,
+        worksheetName,
+        rowIndex,
+        employeeName,
+        matched: suggestedLineNumber !== null,
+      }));
+      return res.json({ rows });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not analyze the uploaded files.';
       return res.status(400).json({ error: message });
@@ -581,15 +581,22 @@ async function startServer() {
     if (!excelFile) return res.status(400).json({ error: 'Upload the payroll Excel file again before downloading.' });
 
     try {
-      const selections = JSON.parse(String(request.body?.selections ?? '[]')) as IdentifierCorrectionSelection[];
+      const excelRows = parseIdentifierCorrectionWorkbook(excelFile.buffer, excelFile.originalname).rows;
+      if (excelRows.length === 0) {
+        return res.status(400).json({ error: 'No employee rows could be read from the payroll file. Check its contractor tabs and employee name columns.' });
+      }
       const epfRows = pfFile ? (await parseEpfEcrPdf(pfFile.buffer)).rows : [];
       const esicRows = esicFile ? (await parseEsicIpPdf(esicFile.buffer)).rows : [];
+      const scope = { uan: Boolean(pfFile), ipNumber: Boolean(esicFile) };
+      const previewRows = buildIdentifierCorrectionPreview(excelRows, epfRows, esicRows, scope);
       const workbookBuffer = buildCorrectedIdentifierWorkbook(
         excelFile.buffer,
         excelFile.originalname,
+        excelRows,
         epfRows,
         esicRows,
-        selections,
+        previewRows,
+        scope,
       );
       const baseName = path.basename(excelFile.originalname).replace(/\.(xlsx|xls|csv)$/i, '');
       const downloadName = `${baseName || 'payroll'}-identifiers-corrected.xlsx`;

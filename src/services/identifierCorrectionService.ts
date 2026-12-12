@@ -2,51 +2,24 @@ import { apiFetch } from './authService';
 
 export type IdentifierCorrectionKind = 'uan' | 'ipNumber';
 
-export interface IdentifierCorrectionOption {
-  lineNumber: number;
-  name: string;
-  identifier: string;
-  confidence: number;
-}
-
 export interface IdentifierCorrectionRow {
   key: string;
   kind: IdentifierCorrectionKind;
   worksheetName: string;
   rowIndex: number;
   employeeName: string;
-  employeeCode: string;
-  currentValue: string | null;
-  candidates: IdentifierCorrectionOption[];
-  suggestedLineNumber: number | null;
-}
-
-export interface IdentifierCorrectionSummary {
-  employees: number;
-  needsCorrection: number;
-  suggested: number;
-  needsReview: number;
-  noMatch: number;
-}
-
-export interface IdentifierCorrectionSelection {
-  kind: IdentifierCorrectionKind;
-  worksheetName: string;
-  rowIndex: number;
-  lineNumber: number;
+  matched: boolean;
 }
 
 function makeFormData(
   excelFile: File,
   pfPdf: File | null,
   esicPdf: File | null,
-  selections?: IdentifierCorrectionSelection[],
 ): FormData {
   const formData = new FormData();
   formData.append('excel', excelFile);
   if (pfPdf) formData.append('pf', pfPdf);
   if (esicPdf) formData.append('esic', esicPdf);
-  if (selections) formData.append('selections', JSON.stringify(selections));
   return formData;
 }
 
@@ -59,24 +32,23 @@ export async function previewIdentifierCorrections(
   excelFile: File,
   pfPdf: File | null,
   esicPdf: File | null,
-): Promise<{ rows: IdentifierCorrectionRow[]; summary: IdentifierCorrectionSummary }> {
+): Promise<{ rows: IdentifierCorrectionRow[] }> {
   const response = await apiFetch('/api/identifier-correction/preview', {
     method: 'POST',
     body: makeFormData(excelFile, pfPdf, esicPdf),
   });
   if (!response.ok) throw await readError(response, 'The files could not be analyzed');
-  return (await response.json()) as { rows: IdentifierCorrectionRow[]; summary: IdentifierCorrectionSummary };
+  return (await response.json()) as { rows: IdentifierCorrectionRow[] };
 }
 
 export async function createCorrectedIdentifierWorkbook(
   excelFile: File,
   pfPdf: File | null,
   esicPdf: File | null,
-  selections: IdentifierCorrectionSelection[],
 ): Promise<Blob> {
   const response = await apiFetch('/api/identifier-correction/export', {
     method: 'POST',
-    body: makeFormData(excelFile, pfPdf, esicPdf, selections),
+    body: makeFormData(excelFile, pfPdf, esicPdf),
   });
   if (!response.ok) throw await readError(response, 'The corrected workbook could not be created');
   return response.blob();
