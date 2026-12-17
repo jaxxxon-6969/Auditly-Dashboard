@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import * as XLSX from 'xlsx';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {
@@ -319,6 +320,221 @@ export interface IdentifierCorrectionPreviewRow {
   suggestedLineNumber: number | null;
 }
 
+interface ZipFileEntry {
+  name: string;
+  data: Buffer;
+  method: number;
+  flags: number;
+  time: number;
+  date: number;
+  crc: number;
+  compressedData?: Buffer;
+}
+
+const crc32Table = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < table.length; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buffer: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of buffer) crc = crc32Table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function readZipEntries(buffer: Buffer): ZipFileEntry[] {
+  const minEocdOffset = Math.max(0, buffer.length - 65_557);
+  let eocdOffset = -1;
+  for (let offset = buffer.length - 22; offset >= minEocdOffset; offset -= 1) {
+    if (buffer.readUInt32LE(offset) === 0x06054b50) { eocdOffset = offset; break; }
+  }
+  if (eocdOffset < 0) throw new Error('The generated Excel workbook could not be styled.');
+  const entryCount = buffer.readUInt16LE(eocdOffset + 10);
+  const centralOffset = buffer.readUInt32LE(eocdOffset + 16);
+  const entries: ZipFileEntry[] = [];
+  let offset = centralOffset;
+  for (let index = 0; index < entryCount; index += 1) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) throw new Error('The generated Excel workbook archive is invalid.');
+    const flags = buffer.readUInt16LE(offset + 8);
+    const method = buffer.readUInt16LE(offset + 10);
+    const time = buffer.readUInt16LE(offset + 12);
+    const date = buffer.readUInt16LE(offset + 14);
+    const crc = buffer.readUInt32LE(offset + 16);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const uncompressedSize = buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const extraLength = buffer.readUInt16LE(offset + 30);
+    const commentLength = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
+    const localNameLength = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLength = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const compressedData = buffer.subarray(dataStart, dataStart + compressedSize);
+    let data: Buffer;
+    if (method === 0) data = Buffer.from(compressedData);
+    else if (method === 8) data = inflateRawSync(compressedData);
+    else throw new Error('The generated Excel workbook uses an unsupported compression format.');
+    if (data.length !== uncompressedSize) throw new Error('The generated Excel workbook archive is incomplete.');
+    entries.push({ name, data, method, flags, time, date, crc, compressedData: Buffer.from(compressedData) });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+function writeZipEntries(entries: ZipFileEntry[]): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let localOffset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const compressed = entry.compressedData ?? (entry.method === 0 ? entry.data : deflateRawSync(entry.data));
+    const crc = entry.compressedData ? entry.crc : crc32(entry.data);
+    const local = Buffer.alloc(30 + name.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(entry.flags & ~0x0008, 6);
+    local.writeUInt16LE(entry.method, 8);
+    local.writeUInt16LE(entry.time, 10);
+    local.writeUInt16LE(entry.date, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(entry.data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+    name.copy(local, 30);
+    localParts.push(local, compressed);
+
+    const central = Buffer.alloc(46 + name.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(entry.flags & ~0x0008, 8);
+    central.writeUInt16LE(entry.method, 10);
+    central.writeUInt16LE(entry.time, 12);
+    central.writeUInt16LE(entry.date, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(entry.data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(localOffset, 42);
+    name.copy(central, 46);
+    centralParts.push(central);
+    localOffset += local.length + compressed.length;
+  }
+  const centralDirectory = Buffer.concat(centralParts);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralDirectory.length, 12);
+  end.writeUInt32LE(localOffset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, centralDirectory, end]);
+}
+
+function addIdentifierStyles(stylesXml: string): { xml: string; indexes: { uan: number; ip: number; uanHeader: number; ipHeader: number } } {
+  const countFor = (tag: string) => Number(stylesXml.match(new RegExp(`<${tag}\\b[^>]*\\bcount="(\\d+)"`))?.[1] ?? 0);
+  const fontStart = countFor('fonts');
+  const fillStart = countFor('fills');
+  const borderStart = countFor('borders');
+  const xfStart = countFor('cellXfs');
+  const append = (tag: string, children: string, count: number) => {
+    const closing = `</${tag}>`;
+    if (!stylesXml.includes(closing)) throw new Error('The generated Excel workbook style table is invalid.');
+    stylesXml = stylesXml.replace(new RegExp(`(<${tag}\\b[^>]*\\bcount=")\\d+("[^>]*>)`), `$1${count}$2`);
+    stylesXml = stylesXml.replace(closing, `${children}${closing}`);
+  };
+  append('fonts',
+    '<font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font>' +
+    '<font><b/><color rgb="FF4338CA"/><sz val="10"/><name val="Calibri"/></font>' +
+    '<font><b/><color rgb="FF0F766E"/><sz val="10"/><name val="Calibri"/></font>', fontStart + 3);
+  append('fills',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF4F46E5"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFEEF2FF"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/><bgColor indexed="64"/></patternFill></fill>', fillStart + 4);
+  append('borders',
+    '<border><left style="thin"><color rgb="FFD6DEEB"/></left><right style="thin"><color rgb="FFD6DEEB"/></right><top style="thin"><color rgb="FFD6DEEB"/></top><bottom style="thin"><color rgb="FFD6DEEB"/></bottom><diagonal/></border>', borderStart + 1);
+  const uan = xfStart;
+  const ip = xfStart + 1;
+  const uanHeader = xfStart + 2;
+  const ipHeader = xfStart + 3;
+  const xf = (fontId: number, fillId: number, borderId: number, numberFormat = 49, horizontal = 'center') =>
+    `<xf numFmtId="${numberFormat}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${horizontal}" vertical="center"/></xf>`;
+  append('cellXfs',
+    xf(fontStart + 1, fillStart + 1, borderStart) +
+    xf(fontStart + 2, fillStart + 3, borderStart) +
+    xf(fontStart, fillStart, borderStart, 0) +
+    xf(fontStart, fillStart + 2, borderStart, 0), xfStart + 4);
+  return { xml: stylesXml, indexes: { uan, ip, uanHeader, ipHeader } };
+}
+
+function applyIdentifierStylesToWorksheet(
+  xml: string,
+  columns: Array<{ index: number; headerRow: number; employeeRows: number[]; style: number; headerStyle: number }>,
+): string {
+  const toColumnName = (index: number) => {
+    let name = '';
+    for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) name = String.fromCharCode(65 + ((value - 1) % 26)) + name;
+    return name;
+  };
+  const byRow = new Map<number, Map<string, number>>();
+  for (const column of columns) {
+    const headerStyles = byRow.get(column.headerRow + 1) ?? new Map<string, number>();
+    headerStyles.set(toColumnName(column.index), column.headerStyle);
+    byRow.set(column.headerRow + 1, headerStyles);
+    for (const row of column.employeeRows) {
+      const styles = byRow.get(row + 1) ?? new Map<string, number>();
+      styles.set(toColumnName(column.index), column.style);
+      byRow.set(row + 1, styles);
+    }
+  }
+  return xml.replace(/<row\b([^>]*)>([\s\S]*?)<\/row>/g, (rowXml, attributes: string, contents: string) => {
+    const rowNumber = Number(attributes.match(/\br="(\d+)"/)?.[1]);
+    const desired = byRow.get(rowNumber);
+    if (!desired) return rowXml;
+    const existing = new Map<string, string>();
+    let rest = contents.replace(/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g, (cellXml: string, openAttrs: string, inner: string, selfAttrs: string) => {
+      const cellAttrs = openAttrs ?? selfAttrs ?? '';
+      const ref = cellAttrs.match(/\br="([A-Z]+)\d+"/)?.[1];
+      if (!ref) return cellXml;
+      const style = desired.get(ref);
+      const styledAttrs = style === undefined ? cellAttrs : /\bs="\d+"/.test(cellAttrs)
+        ? cellAttrs.replace(/\bs="\d+"/, `s="${style}"`)
+        : `${cellAttrs} s="${style}"`;
+      existing.set(ref, `<c${styledAttrs}>${inner ?? ''}</c>`);
+      return '';
+    });
+    for (const [column, style] of desired) {
+      if (existing.has(column)) continue;
+      const cell = `<c r="${column}${rowNumber}" s="${style}"/>`;
+      existing.set(column, cell);
+    }
+    const cells = Array.from(existing.entries()).sort((a, b) => columnIndexFromName(a[0]) - columnIndexFromName(b[0]));
+    rest = cells.map(([, cell]) => cell).join('') + rest;
+    return `<row${attributes}>${rest}</row>`;
+  });
+}
+
+function columnIndexFromName(name: string): number {
+  let index = 0;
+  for (const char of name) index = index * 26 + char.charCodeAt(0) - 64;
+  return index;
+}
+
 interface PdfIdentifierCandidate {
   lineNumber: number;
   name: string;
@@ -527,6 +743,8 @@ export function buildCorrectedIdentifierWorkbook(
   const columnPlans = new Map<string, {
     uanColumn: number | null;
     ipColumn: number | null;
+    headerRow: number;
+    employeeRows: number[];
   }>();
 
   const setCell = (sheet: XLSX.WorkSheet, rowIndex: number, columnIndex: number, value: string) => {
@@ -557,17 +775,18 @@ export function buildCorrectedIdentifierWorkbook(
     const plan = {
       uanColumn: firstEmployee.uanColumnIndex !== undefined && firstEmployee.uanColumnIndex >= 0 ? firstEmployee.uanColumnIndex : null,
       ipColumn: firstEmployee.ipNumberColumnIndex !== undefined && firstEmployee.ipNumberColumnIndex >= 0 ? firstEmployee.ipNumberColumnIndex : null,
+      headerRow: Math.max(0, (firstEmployee.sourceHeaderRow ?? 1) - 1),
+      employeeRows: [...new Set(sheetRows.map((employee) => employee.rowIndex - 1))],
     };
 
     let nextColumn = Math.max(-1, range?.e.c ?? -1) + 1;
-    const headerRow = Math.max(0, (firstEmployee.sourceHeaderRow ?? 1) - 1);
     if (scope.uan && plan.uanColumn === null) {
       plan.uanColumn = nextColumn++;
-      setCell(sheet, headerRow, plan.uanColumn, 'PF UAN No.');
+      setCell(sheet, plan.headerRow, plan.uanColumn, 'PF UAN No.');
     }
     if (scope.ipNumber && plan.ipColumn === null) {
       plan.ipColumn = nextColumn++;
-      setCell(sheet, headerRow, plan.ipColumn, 'ESIC IP No.');
+      setCell(sheet, plan.headerRow, plan.ipColumn, 'ESIC IP No.');
     }
 
     const formatIdentifierColumn = (columnIndex: number | null, kind: 'uan' | 'ipNumber') => {
@@ -576,12 +795,11 @@ export function buildCorrectedIdentifierWorkbook(
       for (const employee of sheetRows) {
         const address = XLSX.utils.encode_cell({ r: employee.rowIndex - 1, c: columnIndex });
         const cell = sheet[address] as XLSX.CellObject | undefined;
-        if (!cell) continue;
         const currentValue = kind === 'uan' ? employee.uan : employee.ipNumber;
         const normalized = normalizeIdDigits(currentValue, expectedLength);
         if (normalized?.length === expectedLength) {
-          sheet[address] = { ...cell, t: 's', v: normalized, z: 'General' };
-        } else {
+          setCell(sheet, employee.rowIndex - 1, columnIndex, normalized);
+        } else if (cell) {
           cell.z = 'General';
         }
       }
@@ -635,11 +853,36 @@ export function buildCorrectedIdentifierWorkbook(
     setCell(sheet, employee.rowIndex - 1, columnIndex, identifier);
   }
 
-  return XLSX.write(workbook, {
+  const workbookBuffer = XLSX.write(workbook, {
     type: 'buffer',
     bookType: 'xlsx',
     cellStyles: true,
   }) as Buffer;
+  const entries = readZipEntries(workbookBuffer);
+  const stylesEntry = entries.find((entry) => entry.name === 'xl/styles.xml');
+  if (!stylesEntry) throw new Error('The corrected workbook could not be styled.');
+  const styledTable = addIdentifierStyles(stylesEntry.data.toString('utf8'));
+  stylesEntry.data = Buffer.from(styledTable.xml, 'utf8');
+  stylesEntry.compressedData = undefined;
+
+  for (const [sheetIndex, worksheetName] of workbook.SheetNames.entries()) {
+    const plan = columnPlans.get(worksheetName);
+    if (!plan) continue;
+    const columns = [
+      scope.uan && plan.uanColumn !== null
+        ? { index: plan.uanColumn, headerRow: plan.headerRow, employeeRows: plan.employeeRows, style: styledTable.indexes.uan, headerStyle: styledTable.indexes.uanHeader }
+        : null,
+      scope.ipNumber && plan.ipColumn !== null
+        ? { index: plan.ipColumn, headerRow: plan.headerRow, employeeRows: plan.employeeRows, style: styledTable.indexes.ip, headerStyle: styledTable.indexes.ipHeader }
+        : null,
+    ].filter((column): column is NonNullable<typeof column> => column !== null);
+    if (!columns.length) continue;
+    const worksheetEntry = entries.find((entry) => entry.name === `xl/worksheets/sheet${sheetIndex + 1}.xml`);
+    if (!worksheetEntry) throw new Error(`The ${worksheetName} worksheet could not be styled.`);
+    worksheetEntry.data = Buffer.from(applyIdentifierStylesToWorksheet(worksheetEntry.data.toString('utf8'), columns), 'utf8');
+    worksheetEntry.compressedData = undefined;
+  }
+  return writeZipEntries(entries);
 }
 
 function isSummaryOrBlankName(name: string): boolean {

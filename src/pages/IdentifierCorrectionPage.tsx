@@ -228,7 +228,7 @@ export const IdentifierCorrectionPage: React.FC = () => {
             <div className="min-w-0">
               <h2 className="text-sm font-black text-[#0F172A]">Corrected Excel workbook</h2>
               <p className="text-[11px] text-[#64748B]">{matchedCount} matched · {unmatchedCount} not matched. The workbook keeps all {groupedResults.length} employee rows across {payrollSheetCount} payroll sheet{payrollSheetCount === 1 ? '' : 's'}; unmatched values stay unchanged.</p>
-              <p className="text-[10px] text-[#64748B]">UAN and IP columns are saved as General-format identifiers and sized to show the full number.</p>
+              <p className="text-[10px] text-[#64748B]">UAN values are highlighted in indigo and IP values in teal. Both are stored as text and sized to show every digit.</p>
             </div>
             <button type="button" onClick={downloadWorkbook} disabled={busy !== null} className="inline-flex shrink-0 items-center gap-2 border-2 border-[#1E293B] bg-[#9A7AF1] px-4 py-2.5 text-xs font-black text-white shadow-[3px_3px_0px_#0E0E10] disabled:cursor-wait disabled:opacity-60">
               {busy === 'download' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
